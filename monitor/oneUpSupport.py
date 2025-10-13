@@ -113,7 +113,6 @@ class systemData:
     def CPUTemperature(self) -> int:
         return self._cpuTemp.temperature
 
-
     @property
     def fanSpeed( self ) -> int:
         speed= 0
@@ -157,8 +156,8 @@ class systemData:
     @property
     def driveStats(self) -> tuple[float,float]:
         data = self._stats.readWriteSectors()
-        readMB = (float(data[0]) * 512.0) / (1024.0 * 1024.0)
-        writeMB = (float(data[1]) * 512.0) / (1024.0 * 1024.0)
+        readMB = (float(data[0]) * 512.0) #/ (1024.0 * 1024.0)
+        writeMB = (float(data[1]) * 512.0) #/ (1024.0 * 1024.0)
         return (readMB, writeMB )
 
     
