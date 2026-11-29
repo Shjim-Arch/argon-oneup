@@ -74,7 +74,7 @@ install_deps() {
             ;;
         alpine)
             pkg_manager=(apk add)
-            packages=(build-base linux-dev dtc)
+            packages=(build-base linux-rpi-dev dtc)
             ;;
         *)
             echo "ERROR: unsupported OS '${platform}'. Please report:" >&2
@@ -162,12 +162,12 @@ finalize_install() {
     install_overlay "$SCRIPT_DIR/argon-oneup-battery.dtbo"
 
     # Load the module immediately (DKMS install already placed the .ko).
-    if ! lsmod | grep -q "^oneUpPower[[:space:]]"; then
-        echo "Loading oneUpPower module..."
-        modprobe oneUpPower
-    else
-        echo "oneUpPower is already loaded."
+    # Reload an already-loaded module so a freshly built .ko takes effect.
+    if [[ -d /sys/module/oneUpPower ]]; then
+        echo "Reloading oneUpPower module..."
+        modprobe -r oneUpPower
     fi
+    modprobe oneUpPower
 
     # Trigger probe() via the I2C bus if the DT overlay is not yet active.
     # Once the overlay is merged at boot, 1-0064 appears automatically and

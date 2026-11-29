@@ -15,7 +15,12 @@ write_modprobe_config
 sudo depmod -a
 
 # Use modprobe (not insmod) so the soc_shutdown option in
-# /etc/modprobe.d/oneUpPower.conf is applied at load time.
+# /etc/modprobe.d/oneUpPower.conf is applied at load time.  If the old module
+# is still loaded, unload it first so the freshly installed .ko takes effect.
+if [[ -d /sys/module/oneUpPower ]]; then
+    echo "Reloading oneUpPower with the newly installed module..."
+    sudo modprobe -r oneUpPower
+fi
 sudo modprobe oneUpPower
 
 install_overlay "$SCRIPT_DIR/argon-oneup-battery.dtbo"

@@ -71,6 +71,18 @@
 #define SOC_THRESH_NORMAL   25
 #define SOC_THRESH_LOW      10
 
+/*
+ * Plausible cell-voltage window for an installed battery pack.  A Li-ion cell
+ * at the 5% shutdown threshold is still well above 3 V, so a reading below
+ * the minimum means the pack is absent (or completely dead).  The upper bound
+ * rejects a floating I2C bus, which commonly reads back as 0xff (about 5.1 V
+ * per cell).  The CW2217 stays powered from the system rail even with no pack
+ * connected, so without this check a missing battery looks like a 0%
+ * discharging battery.
+ */
+#define BATTERY_PRESENT_MIN_CELL_UV 2000000
+#define BATTERY_PRESENT_MAX_CELL_UV 4500000
+
 /* CW2217 timing and retry constants */
 #define CW2217_RESTART_DELAY_MS     100
 #define CW2217_ICSTATE_POLL_MS      100
@@ -107,6 +119,7 @@ struct oneup_battery {
 	int voltage_uv;     /* cell voltage in µV */
 	int current_ua;     /* current in µA (+ charging, - discharging) */
 	int temp_dc;        /* temperature in tenths of °C */
+	bool battery_present;    /* true when a battery pack is detected */
 	bool shutdown_triggered; /* true once orderly_poweroff has been called */
 };
 
@@ -384,6 +397,18 @@ static void set_power_states(struct oneup_battery *bat, int soc)
 }
 
 /*
+ * Distinguish "no battery installed" from "battery at 0%".  The fuel gauge
+ * keeps responding on I2C when the pack is missing, but the cell voltage then
+ * collapses to (near) zero, whereas a connected pack stays inside the
+ * plausible Li-ion window.
+ */
+static bool battery_is_present(int voltage_uv)
+{
+	return voltage_uv >= BATTERY_PRESENT_MIN_CELL_UV &&
+	       voltage_uv <= BATTERY_PRESENT_MAX_CELL_UV;
+}
+
+/*
  * Read the current direction register and update bat->ac_online.
  * Bit 7 of REG_CURRENT_HIGH: set = discharging (no AC), clear = charging (AC present).
  */
@@ -635,6 +660,8 @@ static void oneup_battery_work(struct work_struct *work)
 	int prev_ac_online      = bat->ac_online;
 	int prev_status         = bat->status;
 	int prev_capacity_level = bat->capacity_level;
+	bool prev_present       = bat->battery_present;
+	bool present            = bat->battery_present;
 	int v = 0, c = 0, t = 0;
 	int frac_soc = 0, cycles = 0, soh = 100, stb_c = 0;
 	bool v_ok, c_ok, t_ok, cycles_ok, soh_ok, stb_c_ok;
@@ -643,6 +670,8 @@ static void oneup_battery_work(struct work_struct *work)
 	set_power_states(bat, check_battery_state(bat, &frac_soc));
 
 	v_ok      = (read_voltage_uv(bat->client, &v) == 0);
+	if (v_ok)
+		present = battery_is_present(v);
 	c_ok      = (read_current_ua(bat->client, &c) == 0);
 	t_ok      = (read_temperature_dc(bat->client, &t) == 0);
 	cycles_ok = (read_cycle_count(bat->client, &cycles) == 0);
@@ -663,9 +692,20 @@ static void oneup_battery_work(struct work_struct *work)
 		bat->soh = soh;
 	if (stb_c_ok)
 		bat->standby_current_ua = stb_c;
+	bat->battery_present = present;
 	spin_unlock(&bat->lock);
 
-	if (bat->ac_online == 0 && bat->soc < READ_ONCE(soc_shutdown) &&
+	if (present != prev_present)
+		dev_info(&bat->client->dev, "Battery %s\n",
+			 present ? "detected" : "not detected");
+
+	/*
+	 * Only act on a low battery when a pack is actually installed.  A
+	 * machine without a battery (for example a plain Raspberry Pi) must
+	 * not be powered off just because the gauge reports 0%.
+	 */
+	if (present && bat->ac_online == 0 &&
+	    bat->soc < READ_ONCE(soc_shutdown) &&
 	    !bat->shutdown_triggered) {
 		dev_info(&bat->client->dev,
 			 "Performing system shutdown: unplugged and power at %d%%\n",
@@ -675,7 +715,8 @@ static void oneup_battery_work(struct work_struct *work)
 	}
 
 	if (bat->soc != prev_soc || bat->status != prev_status ||
-	    bat->capacity_level != prev_capacity_level)
+	    bat->capacity_level != prev_capacity_level ||
+	    present != prev_present)
 		power_supply_changed(bat->bat_psy);
 
 	if (bat->ac_online != prev_ac_online)
@@ -713,6 +754,7 @@ static int oneup_bat_get_property(struct power_supply *psy,
 	int soc, soc_frac, status, capacity_level;
 	int voltage_uv, current_ua, temp_dc;
 	int cycle_count, soh;
+	bool present;
 	s64 full_uAh;
 
 	spin_lock(&bat->lock);
@@ -725,13 +767,14 @@ static int oneup_bat_get_property(struct power_supply *psy,
 	temp_dc        = bat->temp_dc;
 	cycle_count    = bat->cycle_count;
 	soh            = bat->soh;
+	present        = bat->battery_present;
 	spin_unlock(&bat->lock);
 
 	full_uAh = (s64)TOTAL_CHARGE * soh / 100LL;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
-		val->intval = status;
+		val->intval = present ? status : POWER_SUPPLY_STATUS_UNKNOWN;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		val->intval = (status == POWER_SUPPLY_STATUS_CHARGING)
@@ -739,7 +782,9 @@ static int oneup_bat_get_property(struct power_supply *psy,
 			: POWER_SUPPLY_CHARGE_TYPE_NONE;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		if (temp_dc > 550)
+		if (!present)
+			val->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
+		else if (temp_dc > 550)
 			val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
 		else if (temp_dc < 0)
 			val->intval = POWER_SUPPLY_HEALTH_COLD;
@@ -749,7 +794,7 @@ static int oneup_bat_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_HEALTH_GOOD;
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
-		val->intval = 1;
+		val->intval = present;
 		break;
 	case POWER_SUPPLY_PROP_TECHNOLOGY:
 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
@@ -776,10 +821,11 @@ static int oneup_bat_get_property(struct power_supply *psy,
 		val->intval = temp_dc;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY_LEVEL:
-		val->intval = capacity_level;
+		val->intval = present ? capacity_level
+				      : POWER_SUPPLY_CAPACITY_LEVEL_UNKNOWN;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
-		val->intval = soc;
+		val->intval = present ? soc : 0;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_EMPTY:
 		val->intval = 0;
@@ -794,7 +840,9 @@ static int oneup_bat_get_property(struct power_supply *psy,
 		val->intval = (int)full_uAh;
 		break;
 	case POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG:
-		if (status == POWER_SUPPLY_STATUS_DISCHARGING) {
+		if (!present) {
+			val->intval = 0;
+		} else if (status == POWER_SUPPLY_STATUS_DISCHARGING) {
 			int abs_curr = abs(current_ua);
 			if (abs_curr > 50000) {
 				s64 charge_uAh = (s64)soc * full_uAh / 100LL;
@@ -807,7 +855,9 @@ static int oneup_bat_get_property(struct power_supply *psy,
 		}
 		break;
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_NOW:
-		if (status == POWER_SUPPLY_STATUS_CHARGING) {
+		if (!present) {
+			val->intval = 0;
+		} else if (status == POWER_SUPPLY_STATUS_CHARGING) {
 			if (current_ua > 50000) {
 				s64 rem_uAh = (s64)(100 - soc) * full_uAh / 100LL;
 				val->intval = (int)div_s64(rem_uAh * 3600LL, current_ua);
@@ -882,7 +932,8 @@ static int oneup_battery_probe(struct i2c_client *client)
 	bat->capacity_level = POWER_SUPPLY_CAPACITY_LEVEL_HIGH;
 	bat->voltage_uv     = 3800000;
 	bat->current_ua     = 0;
-	bat->temp_dc        = 250;
+	bat->temp_dc         = 250;
+	bat->battery_present = false;
 	spin_lock_init(&bat->lock);
 	i2c_set_clientdata(client, bat);
 
@@ -904,13 +955,16 @@ static int oneup_battery_probe(struct i2c_client *client)
 		dev_info(&client->dev, "AC Power is %s at boot.\n",
 			 bat->ac_online ? "connected" : "not connected");
 	}
-	read_voltage_uv(client, &bat->voltage_uv);
+	if (read_voltage_uv(client, &bat->voltage_uv) == 0)
+		bat->battery_present = battery_is_present(bat->voltage_uv);
 	read_current_ua(client, &bat->current_ua);
 	read_temperature_dc(client, &bat->temp_dc);
 	read_cycle_count(client, &bat->cycle_count);
 	read_soh(client, &bat->soh);
 	read_standby_current_ua(client, &bat->standby_current_ua);
 	set_power_states(bat, check_battery_state(bat, &bat->soc_fractional));
+	dev_info(&client->dev, "Battery %s at boot.\n",
+		 bat->battery_present ? "detected" : "not detected");
 
 	bat_cfg.drv_data = bat;
 	bat_cfg.fwnode   = dev_fwnode(&client->dev);
@@ -996,7 +1050,7 @@ static const struct kernel_param_ops param_ops_soc_shutdown = {
 };
 
 module_param_cb(soc_shutdown, &param_ops_soc_shutdown, &soc_shutdown, 0644);
-MODULE_PARM_DESC(soc_shutdown, "Shutdown system when the battery state of charge is lower than this value.");
+MODULE_PARM_DESC(soc_shutdown, "Shutdown system when a battery is present, unplugged, and its state of charge is lower than this value.");
 
 module_param(ac_debounce_polls, int, 0644);
 MODULE_PARM_DESC(ac_debounce_polls, "Number of consecutive polls (1-10) to confirm AC state change (default 3).");

@@ -197,10 +197,18 @@ echo 10 | sudo tee /sys/module/oneUpPower/parameters/soc_shutdown
 | `0` | Disable automatic shutdown entirely |
 | `1`–`20` | Shut down when battery drops below this percentage and AC is disconnected |
 
-Values outside this range are rejected. A shutdown is triggered only when AC
-power is disconnected **and** the reported state of charge falls below the
-threshold. The driver calls `orderly_poweroff()` once; it will not re-trigger
-until the module is reloaded.
+Values outside this range are rejected. A shutdown is triggered only when a
+battery pack is detected, AC power is disconnected **and** the reported state
+of charge falls below the threshold. The driver calls `orderly_poweroff()`
+once; it will not re-trigger until the module is reloaded.
+
+The driver distinguishes "no battery installed" from "battery at 0%" by
+checking the pack voltage: a connected Li-ion pack reads between roughly 2.0 V
+and 4.5 V per cell, while an empty battery bay reads near 0 V (and a floating
+I2C bus tends to read about 5.1 V). When no pack is detected the
+driver reports `BAT0` as not present and never initiates a shutdown, so the
+same drive can be booted on a machine without a battery (for example a plain
+Raspberry Pi) without being powered off.
 
 ### `ac_debounce_polls` — AC state debounce
 
@@ -234,12 +242,12 @@ power-supply ABI (µV, µA, µW, µAh, tenths of °C, seconds).
 
 | Attribute | Source | Description |
 |-----------|--------|-------------|
-| `status` | derived | `Charging`, `Discharging`, or `Full` (AC connected and capacity > 95%) |
-| `capacity` | `0x04` | State of charge, 0–100% |
-| `capacity_level` | derived | `Full`, `High`, `Normal`, `Low`, or `Critical` (see below) |
+| `status` | derived | `Charging`, `Discharging`, or `Full` (AC connected and capacity > 95%); `Unknown` when no pack is detected |
+| `capacity` | `0x04` | State of charge, 0–100%; `0` when no pack is detected |
+| `capacity_level` | derived | `Full`, `High`, `Normal`, `Low`, or `Critical` (see below); `Unknown` when no pack is detected |
 | `charge_type` | derived | `Fast` while charging, otherwise `N/A` |
-| `health` | derived | `Good`, `Overheat` (> 55 °C), `Cold` (< 0 °C), or `Dead` (SOH < 40%) |
-| `present` | fixed | Always `1` |
+| `health` | derived | `Good`, `Overheat` (> 55 °C), `Cold` (< 0 °C), or `Dead` (SOH < 40%); `Unknown` when no pack is detected |
+| `present` | derived | `1` when a battery pack is detected (cell voltage between 2.0 V and 4.5 V), `0` when no pack is installed |
 | `technology` | fixed | `Li-ion` |
 | `cycle_count` | `0xA4`–`0xA5` | Full charge cycles counted by the IC |
 | `voltage_now` | `0x02`–`0x03` | Pack voltage: cell voltage (312.5 µV/LSB) × 3 cells in series |
@@ -252,8 +260,8 @@ power-supply ABI (µV, µA, µW, µAh, tenths of °C, seconds).
 | `charge_full` | `0xA6` | Design capacity scaled by the IC's state of health (SOH). Until the IC reports a SOH estimate, 100% is assumed |
 | `charge_now` | `0x04`–`0x05` | `charge_full` × fractional SOC (1/256% resolution) |
 | `charge_empty` | fixed | `0` |
-| `time_to_empty_avg` | derived | Seconds remaining while discharging: remaining charge ÷ \|current\|; falls back to a 6 h full-pack estimate if current is below 50 mA. `0` when not discharging |
-| `time_to_full_now` | derived | Seconds to full while charging: missing charge ÷ current; falls back to a 2.5 h full-charge estimate if current is below 50 mA. `0` when not charging |
+| `time_to_empty_avg` | derived | Seconds remaining while discharging: remaining charge ÷ \|current\|; falls back to a 6 h full-pack estimate if current is below 50 mA. `0` when no pack is detected or not discharging |
+| `time_to_full_now` | derived | Seconds to full while charging: missing charge ÷ current; falls back to a 2.5 h full-charge estimate if current is below 50 mA. `0` when no pack is detected or not charging |
 | `current_standby` | `0xA8`–`0xA9` | Driver-specific attribute: the IC's standby/quiescent current reading in µA |
 | `manufacturer` | fixed | `Argon40` |
 | `model_name` | fixed | `oneUp Battery` |
