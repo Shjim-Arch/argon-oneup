@@ -80,6 +80,10 @@ module.
   `/usr/src/oneUpPower-1.0`.
 - The Alpine package list uses `linux-rpi-dev` (the Raspberry Pi kernel
   headers), not `linux-dev`.
+- Boot files use Alpine's layout: the overlay goes to `/boot/overlays/` and
+  the `dtoverlay=` line goes to `/boot/usercfg.txt` (which `/boot/config.txt`
+  includes).  Older scripts assumed the Debian `/boot/firmware` layout;
+  `setup` and `remove` now clean up those stale copies on Alpine.
 
 ---
 
@@ -206,7 +210,7 @@ This removes:
 - the module from `/lib/modules/`
 - the `oneUpPower` autoload entry
 - `/etc/modprobe.d/oneUpPower.conf`
-- the Device Tree overlay and its `config.txt` entry
+- the Device Tree overlay and its `/boot/usercfg.txt` entry
 
 Reboot for the firmware to stop applying the overlay.
 

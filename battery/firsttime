@@ -33,7 +33,7 @@ case $PLATFORM in
     alpine)
         echo "Installing for $OSNAME"
         PACKAGE_MANAGER=(sudo apk add)
-        PACKAGES=(build-base linux-dev)
+        PACKAGES=(build-base linux-rpi-dev dtc akms)
         ;;
 
     ubuntu)

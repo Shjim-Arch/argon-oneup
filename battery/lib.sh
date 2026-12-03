@@ -39,6 +39,75 @@ detect_distro() {
     esac
 }
 
+# Select the Raspberry Pi boot layout for the detected distribution.
+#
+# Raspberry Pi OS / Debian / Ubuntu keep the firmware files under
+# /boot/firmware.  Alpine and Fedora mount the boot partition at /boot, use
+# /boot/overlays, and read the user configuration from usercfg.txt (Alpine) or
+# config.txt (Fedora).
+detect_boot_paths() {
+    detect_distro
+
+    case "$DISTRO_FAMILY" in
+        alpine)
+            ONEUP_OVERLAY_DIR="/boot/overlays"
+            ONEUP_CONFIG_TXT="/boot/usercfg.txt"
+            ;;
+        fedora)
+            ONEUP_OVERLAY_DIR="/boot/overlays"
+            ONEUP_CONFIG_TXT="/boot/config.txt"
+            ;;
+        *)
+            # Newer Raspberry Pi OS / Ubuntu use /boot/firmware; older
+            # Raspberry Pi OS keeps config.txt directly in /boot.
+            if [[ -d /boot/firmware ]]; then
+                ONEUP_OVERLAY_DIR="/boot/firmware/overlays"
+                ONEUP_CONFIG_TXT="/boot/firmware/config.txt"
+            else
+                ONEUP_OVERLAY_DIR="/boot/overlays"
+                ONEUP_CONFIG_TXT="/boot/config.txt"
+            fi
+            ;;
+    esac
+}
+
+# Remove files written by older versions of these scripts that assumed the
+# Debian /boot/firmware layout.  On Alpine and Fedora the firmware does not
+# read that path, so a stale copy there is misleading (and the overlay may not
+# load).  Only remove our own artifacts.
+cleanup_legacy_boot_paths() {
+    local legacy_overlay="/boot/firmware/overlays/argon-oneup-battery.dtbo"
+    local legacy_config="/boot/firmware/config.txt"
+
+    if [[ "$ONEUP_OVERLAY_DIR" == "/boot/firmware/overlays" ]]; then
+        return 0
+    fi
+
+    if [[ -f "$legacy_overlay" ]]; then
+        echo "Removing legacy overlay from $legacy_overlay"
+        sudo rm -f "$legacy_overlay"
+    fi
+
+    if [[ -f "$legacy_config" ]]; then
+        if grep -qF "dtoverlay=argon-oneup-battery" "$legacy_config"; then
+            echo "Removing legacy dtoverlay line from $legacy_config"
+            sudo sed -i '/dtoverlay=argon-oneup-battery/d' "$legacy_config"
+        fi
+        if ! grep -q '[^[:space:]]' "$legacy_config"; then
+            sudo rm -f "$legacy_config"
+        fi
+    fi
+
+    if [[ -d /boot/firmware/overlays ]] &&
+       [[ -z "$(ls -A /boot/firmware/overlays 2>/dev/null)" ]]; then
+        sudo rmdir /boot/firmware/overlays 2>/dev/null || true
+    fi
+    if [[ -d /boot/firmware ]] &&
+       [[ -z "$(ls -A /boot/firmware 2>/dev/null)" ]]; then
+        sudo rmdir /boot/firmware 2>/dev/null || true
+    fi
+}
+
 ensure_kernel_headers() {
     local kernel_release flavor meta apt_updated=0
     kernel_release="$(uname -r)"
@@ -145,12 +214,22 @@ write_modprobe_config() {
 
 install_overlay() {
     local dtbo_src="${1:-argon-oneup-battery.dtbo}"
+
+    detect_boot_paths
+
     if [[ ! -f "$dtbo_src" ]]; then
         echo "Warning: $dtbo_src not found; skipping overlay install."
         echo "Run ./setup first to compile the overlay."
         return 0
     fi
+
+    sudo mkdir -p "$ONEUP_OVERLAY_DIR"
     sudo cp -vf "$dtbo_src" "$ONEUP_OVERLAY_DIR/"
+
+    # Clean up copies written to /boot/firmware by older versions when the
+    # active layout is /boot (Alpine/Fedora).
+    cleanup_legacy_boot_paths
+
     if ! grep -qF "dtoverlay=argon-oneup-battery" "$ONEUP_CONFIG_TXT"; then
         printf 'dtoverlay=argon-oneup-battery\n' | sudo tee -a "$ONEUP_CONFIG_TXT" > /dev/null
         echo "Added dtoverlay=argon-oneup-battery to $ONEUP_CONFIG_TXT"

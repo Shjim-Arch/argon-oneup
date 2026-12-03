@@ -39,7 +39,8 @@ sudo ./setup
 
 The script is safe to re-run — the DKMS/AKMS registration is torn down and
 rebuilt cleanly each time, and idempotency guards prevent duplicate entries in
-`/etc/modules` and `/boot/firmware/config.txt`.
+`/etc/modules` and the active boot configuration (`/boot/firmware/config.txt`,
+`/boot/usercfg.txt` on Alpine, or `/boot/config.txt` on Fedora).
 
 > [!NOTE]
 > Alpine Linux uses AKMS instead of DKMS. See
@@ -54,8 +55,8 @@ rebuilt cleanly each time, and idempotency guards prevent duplicate entries in
 | 2 | Builds `oneUpPower.ko` against the running kernel's headers |
 | 3 | Compiles `argon-oneup-battery.dtbo` from the DTS source |
 | 4 | Registers and installs the module via DKMS, or builds/installs it via AKMS on Alpine |
-| 5 | Copies the overlay to `/boot/firmware/overlays/` |
-| 6 | Appends `dtoverlay=argon-oneup-battery` to `/boot/firmware/config.txt` |
+| 5 | Copies the overlay to the distribution's overlay directory |
+| 6 | Appends `dtoverlay=argon-oneup-battery` to the active boot configuration |
 | 7 | Configures module autoload (`/etc/modules` or `/etc/modules-load.d/`) |
 | 8 | Writes the default modprobe config to `/etc/modprobe.d/oneUpPower.conf` |
 | 9 | Loads the module immediately with `modprobe` |
@@ -81,6 +82,22 @@ Tree. After rebooting the kernel calls `probe()` automatically and `BAT0` and
 | Fedora / RHEL family | `gcc`, `make`, `dkms`, `dtc`, kernel devel matching the running kernel |
 | Alpine | `build-base`, `linux-rpi-dev`, `dtc`, `akms` |
 
+### Boot paths by OS
+
+`setup` writes the overlay and boot-config entry to the path used by the
+detected distribution:
+
+| OS | Overlay directory | Boot configuration |
+|----|-------------------|--------------------|
+| Raspberry Pi OS / Debian / Ubuntu | `/boot/firmware/overlays/` | `/boot/firmware/config.txt` |
+| Alpine | `/boot/overlays/` | `/boot/usercfg.txt` |
+| Fedora / RHEL family | `/boot/overlays/` | `/boot/config.txt` |
+
+On Alpine the firmware reads `/boot/usercfg.txt` (via `include usercfg.txt`
+in `/boot/config.txt`), so the installer does not modify `config.txt` directly.
+When switching from an older install that wrote to `/boot/firmware`, `setup`
+and `remove` clean up the stale overlay and config entry there.
+
 > [!NOTE]
 > On Raspberry Pi OS the kernel headers must track kernel updates or DKMS
 > will skip the rebuild. `setup` installs the headers *metapackage* for the
@@ -93,6 +110,9 @@ selected automatically — e.g. `kernel-rpi5-devel-$(uname -r)` on Pi 5.
 
 On Fedora add `dtparam=i2c_arm=on` to `/boot/config.txt` for battery state
 to be reported correctly.
+
+On Alpine add `dtparam=i2c_arm=on` to `/boot/usercfg.txt` if I2C is not
+already enabled.
 
 On Alpine, `setup` installs an `AKMBUILD` source tree under
 `/usr/src/oneUpPower-1.0` and uses AKMS instead of DKMS. AKMS's APK kernel hook
@@ -150,8 +170,8 @@ Fully uninstalls the driver. Specifically:
 3. Removes the `.ko` from `/lib/modules/` and the AKMS source tree from `/usr/src/`
 4. Removes the `oneUpPower` autoload entry from `/etc/modules` or `/etc/modules-load.d/`
 5. Removes `/etc/modprobe.d/oneUpPower.conf`
-6. Removes `argon-oneup-battery.dtbo` from `/boot/firmware/overlays/`
-7. Removes the `dtoverlay=argon-oneup-battery` line from `/boot/firmware/config.txt`
+6. Removes `argon-oneup-battery.dtbo` from the distribution's overlay directory
+7. Removes the `dtoverlay=argon-oneup-battery` line from the active boot configuration, and cleans up stale `/boot/firmware` copies on Alpine/Fedora
 
 **A reboot is required** for the firmware to stop applying the overlay.
 

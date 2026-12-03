@@ -28,8 +28,9 @@ install_overlay "$SCRIPT_DIR/argon-oneup-battery.dtbo"
 # The i2c_driver model requires an explicit device instantiation to trigger
 # probe().  Write to new_device unless the device is already present — e.g.
 # if the DT overlay (dts/argon-oneup-battery.dts) has been compiled, copied
-# to /boot/firmware/overlays/, and activated via config.txt, the kernel
-# already knows about the device and this step is not needed.
+# to the distribution's overlay directory, and activated through its boot
+# configuration, the kernel already knows about the device and this step is
+# not needed.
 if [[ ! -e /sys/bus/i2c/devices/1-0064 ]]; then
     echo "Instantiating I2C device to trigger probe()..."
     echo "oneup-battery 0x64" | sudo tee /sys/bus/i2c/devices/i2c-1/new_device

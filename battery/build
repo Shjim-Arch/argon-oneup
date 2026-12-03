@@ -16,6 +16,8 @@ if command -v dtc >/dev/null 2>&1; then
         || echo "Warning: dtc failed; overlay was not built."
 else
     echo "Warning: dtc not found; skipping overlay build."
-    echo "Install device-tree-compiler to build the overlay:"
-    echo "  sudo apt install device-tree-compiler"
+    echo "Install the device tree compiler to build the overlay:"
+    echo "  Debian/Ubuntu: sudo apt install device-tree-compiler"
+    echo "  Alpine:        sudo apk add dtc"
+    echo "  Fedora:        sudo dnf install dtc"
 fi

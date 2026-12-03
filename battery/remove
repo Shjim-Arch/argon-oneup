@@ -28,8 +28,11 @@ remove_module_autoload
 sudo rm -vf "$ONEUP_MODPROBE_CONF"
 sudo depmod -a
 
-# Remove the Device Tree overlay and its config.txt entry.
+# Remove the Device Tree overlay and its boot-config entry.  The active
+# overlay/config paths depend on the distribution (see detect_boot_paths).
 # A reboot is required for the firmware to stop applying the overlay.
+detect_boot_paths
+cleanup_legacy_boot_paths
 sudo rm -vf "$ONEUP_OVERLAY_DIR/argon-oneup-battery.dtbo"
 if [[ -f "$ONEUP_CONFIG_TXT" ]]; then
     sudo sed -i '/dtoverlay=argon-oneup-battery/d' "$ONEUP_CONFIG_TXT"

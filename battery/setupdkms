@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+#
+# setupdkms — register and install oneUpPower through DKMS.
+#
+# Alpine Linux does not use DKMS; this script delegates to ./setup on Alpine,
+# which uses AKMS instead.
 
 set -euo pipefail
 
@@ -7,6 +12,12 @@ SCRIPT_DIR="$(pwd)"
 
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
+
+detect_distro
+if [[ "$DISTRO_FAMILY" == "alpine" ]]; then
+    echo "Alpine Linux uses AKMS, not DKMS. Delegating to ./setup..."
+    exec "$SCRIPT_DIR/setup" "$@"
+fi
 
 DKMS_VERSION=1.0
 DKMS_DEST=/usr/src/oneUpPower-${DKMS_VERSION}
@@ -56,8 +67,10 @@ sudo dkms install -m oneUpPower -v "$DKMS_VERSION"
 # Install the Device Tree overlay if it has been built.
 install_overlay "$SCRIPT_DIR/argon-oneup-battery.dtbo"
 
-# Load the module immediately if it is not already running.
-if ! lsmod | grep -q "^oneUpPower[[:space:]]"; then
-    echo "Loading oneUpPower module..."
-    sudo modprobe oneUpPower
+# Load the module immediately.  Reload an already-loaded module so the
+# freshly built .ko takes effect.
+if [[ -d /sys/module/oneUpPower ]]; then
+    echo "Reloading oneUpPower module..."
+    sudo modprobe -r oneUpPower
 fi
+sudo modprobe oneUpPower
