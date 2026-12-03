@@ -1,9 +1,9 @@
 # Argon ONE UP
 
-Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5). Primarily targets 64-bit Raspberry Pi OS, with Fedora/RHEL-compatible install paths for the battery driver scripts.
+Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5). Primarily targets 64-bit Raspberry Pi OS, with Fedora/RHEL-compatible and Alpine (AKMS) install paths for the battery driver scripts.
 
 > [!NOTE]
-> The broader project is still centered on 64-bit Raspberry Pi OS. The `battery/` installer now handles both Debian/Ubuntu-style systems and Fedora/RHEL-style systems, but the rest of the repository is still documented around Raspberry Pi OS assumptions.
+> The broader project is still centered on 64-bit Raspberry Pi OS. The `battery/` installer now handles Debian/Ubuntu-style systems, Fedora/RHEL-style systems, and Alpine Linux (via AKMS), but the rest of the repository is still documented around Raspberry Pi OS assumptions.
 
 ## Components
 
@@ -11,7 +11,7 @@ Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5).
 
 A Linux kernel module (`oneUpPower.ko`) that integrates the laptop's battery controller with the kernel power supply framework. It exposes battery state and AC power status through `/sys/class/power_supply/` and performs a graceful shutdown when the battery drops below a configurable charge threshold while unplugged.
 
-See [battery/README.md](battery/README.md) for build instructions, installation, DKMS setup, and driver settings.
+See [battery/README.md](battery/README.md) for build instructions, installation, DKMS/AKMS setup, and driver settings.
 
 ---
 

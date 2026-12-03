@@ -2,12 +2,15 @@
 # setup — one-shot driver setup for oneUpPower
 #
 # Usage:
-#   sudo ./setup          Full setup: install deps, build, register DKMS,
-#                         install overlay, configure autoload, load module.
+#   sudo ./setup          Full setup: install deps, build, register with DKMS
+#                         (or AKMS on Alpine), install overlay, configure
+#                         autoload, load module.
 #   sudo ./setup clean    Remove build artefacts (module and overlay objects).
 #
 # This script replaces firsttime, build, install, and setupdkms.
-# The module is managed by DKMS so it is rebuilt automatically on kernel updates.
+# The module is managed by DKMS on Debian/Fedora and by AKMS on Alpine, so it
+# is rebuilt automatically on kernel updates.  See README-AKMS.md for the
+# Alpine/AKMS details.
 
 set -euo pipefail
 
@@ -18,10 +21,24 @@ source "$SCRIPT_DIR/lib.sh"
 DKMS_VERSION=1.0
 DKMS_DEST=/usr/src/oneUpPower-${DKMS_VERSION}
 DKMS_SRC=${DKMS_DEST}/src
+AKMS_SRC=${DKMS_DEST}
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 
 banner() { echo; echo "=== $* ==="; }
+
+usage() {
+    cat <<'EOF'
+Usage: sudo ./setup [clean]
+
+  (no argument)  Install or upgrade oneUpPower. Uses DKMS on Debian/Fedora
+                 and AKMS on Alpine Linux.
+  clean          Remove in-tree build artefacts.
+  -h, --help     Show this help.
+
+Alpine/AKMS details: see README-AKMS.md.
+EOF
+}
 
 # ── 1. Install build dependencies ───────────────────────────────────────────
 
@@ -74,7 +91,7 @@ install_deps() {
             ;;
         alpine)
             pkg_manager=(apk add)
-            packages=(build-base linux-rpi-dev dtc)
+            packages=(build-base linux-rpi-dev dtc akms)
             ;;
         *)
             echo "ERROR: unsupported OS '${platform}'. Please report:" >&2
@@ -86,8 +103,8 @@ install_deps() {
     echo "Installing: ${packages[*]}"
     "${pkg_manager[@]}" "${packages[@]}"
 
-    # dkms refuses to build if the running kernel's headers are missing, so
-    # verify (and on Debian-family systems, install) them before building.
+    # DKMS/AKMS need the running kernel's headers. Verify them (and on
+    # Debian-family systems, install them) before building.
     ensure_kernel_headers
 }
 
@@ -109,7 +126,9 @@ build_module() {
     make -C "$kdir" M="$SCRIPT_DIR" "CONFIG_CC_VERSION_TEXT=${ccver}" clean
     make -C "$kdir" M="$SCRIPT_DIR" "CONFIG_CC_VERSION_TEXT=${ccver}" modules
     echo "oneUpPower.ko built successfully."
+}
 
+build_overlay() {
     if command -v dtc >/dev/null 2>&1; then
         echo "Building device tree overlay..."
         dtc -I dts -O dtb \
@@ -123,7 +142,7 @@ build_module() {
     fi
 }
 
-# ── 3. Register and install with DKMS ───────────────────────────────────────
+# ── 3a. Register and install with DKMS (Debian/Fedora) ──────────────────────
 
 setup_dkms() {
     banner "Setting up DKMS"
@@ -152,6 +171,53 @@ setup_dkms() {
     echo "DKMS install complete."
 }
 
+# ── 3b. Register and install with AKMS (Alpine) ─────────────────────────────
+
+setup_akms() {
+    banner "Setting up AKMS"
+
+    if ! command -v akms >/dev/null 2>&1; then
+        echo "ERROR: akms is not installed. Install it with: apk add akms" >&2
+        exit 1
+    fi
+
+    local file
+    for file in AKMBUILD Makefile kdir.sh oneUpPower.c; do
+        if [[ ! -f "$SCRIPT_DIR/$file" ]]; then
+            echo "ERROR: missing required file: $SCRIPT_DIR/$file" >&2
+            exit 1
+        fi
+    done
+
+    echo "Populating AKMS source tree at ${AKMS_SRC}..."
+    rm -rf "$AKMS_SRC"
+    mkdir -p "$AKMS_SRC"
+    cp "$SCRIPT_DIR/AKMBUILD"     "$AKMS_SRC/AKMBUILD"
+    cp "$SCRIPT_DIR/Makefile"     "$AKMS_SRC/Makefile"
+    cp "$SCRIPT_DIR/kdir.sh"      "$AKMS_SRC/kdir.sh"
+    cp "$SCRIPT_DIR/oneUpPower.c" "$AKMS_SRC/oneUpPower.c"
+
+    echo "Building and installing via AKMS..."
+    akms install -r -k "$(uname -r)" "$AKMS_SRC"
+
+    if ! akms status -q -k "$(uname -r)" -s installed oneUpPower/1.0 \
+            >/dev/null 2>&1; then
+        echo "ERROR: AKMS did not report oneUpPower/1.0 as installed for $(uname -r)." >&2
+        echo "The legacy module, if any, was left in place." >&2
+        exit 1
+    fi
+
+    # Only remove the legacy manually installed module after AKMS has
+    # succeeded, so a failed build leaves the working module in place.
+    local legacy
+    legacy="$(module_install_path)"
+    if [[ -f "$legacy" ]]; then
+        echo "Removing legacy manually installed module: $legacy"
+        rm -f "$legacy"
+    fi
+    depmod -a
+}
+
 # ── 4. Install overlay, configure autoload, and load module ─────────────────
 
 finalize_install() {
@@ -161,7 +227,7 @@ finalize_install() {
     write_modprobe_config
     install_overlay "$SCRIPT_DIR/argon-oneup-battery.dtbo"
 
-    # Load the module immediately (DKMS install already placed the .ko).
+    # Load the module immediately (DKMS/AKMS already placed the .ko).
     # Reload an already-loaded module so a freshly built .ko takes effect.
     if [[ -d /sys/module/oneUpPower ]]; then
         echo "Reloading oneUpPower module..."
@@ -198,6 +264,15 @@ do_clean() {
     echo "Clean complete."
 }
 
+# ── help (allowed without root) ─────────────────────────────────────────────
+
+case "${1:-}" in
+    -h|--help|help)
+        usage
+        exit 0
+        ;;
+esac
+
 # ── root check ───────────────────────────────────────────────────────────────
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
@@ -215,7 +290,7 @@ case "${1:-}" in
     "")
         ;;
     *)
-        echo "Usage: sudo ./setup [clean]" >&2
+        usage >&2
         exit 1
         ;;
 esac
@@ -225,11 +300,30 @@ esac
 banner "oneUpPower driver setup"
 
 install_deps
-build_module
-setup_dkms
+detect_distro
+build_overlay
+
+if [[ "$DISTRO_FAMILY" == "alpine" ]]; then
+    setup_akms
+else
+    build_module
+    setup_dkms
+fi
+
 finalize_install
 
 banner "Setup complete"
+
+if [[ "$DISTRO_FAMILY" == "alpine" ]]; then
+    echo "Module manager: AKMS"
+    akms status 2>/dev/null || true
+    echo ""
+    echo "Alpine/AKMS details: README-AKMS.md"
+else
+    echo "Module manager: DKMS"
+fi
+
+echo ""
 echo "Reboot to activate the Device Tree overlay."
 echo "After reboot, BAT0 and AC0 will appear in /sys/class/power_supply/."
 echo ""

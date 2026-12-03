@@ -30,25 +30,30 @@ and deploy it; a reboot is required to activate the overlay.
 ## Setup
 
 Run the unified setup script once as root. It installs build dependencies,
-compiles the module and Device Tree overlay, registers the driver with DKMS,
-and loads the module immediately:
+compiles the module and Device Tree overlay, registers the driver with DKMS
+(Debian/Fedora) or AKMS (Alpine), and loads the module immediately:
 
 ```bash
 sudo ./setup
 ```
 
-The script is safe to re-run — DKMS registration is torn down and rebuilt
-cleanly each time, and idempotency guards prevent duplicate entries in
+The script is safe to re-run — the DKMS/AKMS registration is torn down and
+rebuilt cleanly each time, and idempotency guards prevent duplicate entries in
 `/etc/modules` and `/boot/firmware/config.txt`.
+
+> [!NOTE]
+> Alpine Linux uses AKMS instead of DKMS. See
+> [README-AKMS.md](README-AKMS.md) for the AKMS install, upgrade, verification,
+> and removal details.
 
 ### What setup does
 
 | Step | Action |
 |------|--------|
 | 1 | Detects the OS and installs required packages |
-| 2 | Compiles `oneUpPower.ko` against the running kernel's headers |
+| 2 | Builds `oneUpPower.ko` against the running kernel's headers |
 | 3 | Compiles `argon-oneup-battery.dtbo` from the DTS source |
-| 4 | Registers, builds, and installs the module via DKMS |
+| 4 | Registers and installs the module via DKMS, or builds/installs it via AKMS on Alpine |
 | 5 | Copies the overlay to `/boot/firmware/overlays/` |
 | 6 | Appends `dtoverlay=argon-oneup-battery` to `/boot/firmware/config.txt` |
 | 7 | Configures module autoload (`/etc/modules` or `/etc/modules-load.d/`) |
@@ -56,10 +61,12 @@ cleanly each time, and idempotency guards prevent duplicate entries in
 | 9 | Loads the module immediately with `modprobe` |
 | 10 | If the overlay is not active yet, instantiates the I2C device (`oneup-battery 0x64` on `i2c-1`) so `probe()` runs without waiting for a reboot |
 
-With DKMS the module is rebuilt automatically on every kernel update — no
-manual reinstall required (the DKMS package is `oneUpPower/1.0`, installed to
-`/lib/modules/<kernel>/kernel/drivers/power/supply/`). The Device Tree
-overlay is unaffected by kernel updates and does not need to be reinstalled.
+With DKMS or AKMS the module is rebuilt automatically on every kernel update —
+no manual reinstall required. DKMS installs `oneUpPower/1.0` to
+`/lib/modules/<kernel>/kernel/drivers/power/supply/`; AKMS installs it to
+`/lib/modules/<kernel>/kernel/extra/akms/` and its APK kernel hook rebuilds it
+after each upgrade. The Device Tree overlay is unaffected by kernel updates and
+does not need to be reinstalled.
 
 **A reboot is required** for the firmware to merge the overlay into the Device
 Tree. After rebooting the kernel calls `probe()` automatically and `BAT0` and
@@ -72,7 +79,7 @@ Tree. After rebooting the kernel calls `probe()` automatically and `BAT0` and
 | Raspberry Pi OS / Debian | `build-essential`, `dkms`, `device-tree-compiler`, plus the kernel headers metapackage for the running kernel (e.g. `linux-headers-rpi-2712` on Pi 5 / CM5) |
 | Ubuntu | `build-essential`, `linux-headers-<uname -r>`, `dkms`, `device-tree-compiler` |
 | Fedora / RHEL family | `gcc`, `make`, `dkms`, `dtc`, kernel devel matching the running kernel |
-| Alpine | `build-base`, `linux-dev`, `dtc` |
+| Alpine | `build-base`, `linux-rpi-dev`, `dtc`, `akms` |
 
 > [!NOTE]
 > On Raspberry Pi OS the kernel headers must track kernel updates or DKMS
@@ -86,6 +93,14 @@ selected automatically — e.g. `kernel-rpi5-devel-$(uname -r)` on Pi 5.
 
 On Fedora add `dtparam=i2c_arm=on` to `/boot/config.txt` for battery state
 to be reported correctly.
+
+On Alpine, `setup` installs an `AKMBUILD` source tree under
+`/usr/src/oneUpPower-1.0` and uses AKMS instead of DKMS. AKMS's APK kernel hook
+rebuilds the module automatically on kernel upgrades; check it with:
+
+```bash
+akms status
+```
 
 ### Cleaning build artefacts
 
@@ -130,9 +145,9 @@ sudo ./remove
 
 Fully uninstalls the driver. Specifically:
 
-1. Removes the DKMS registration with `dkms remove`
+1. Removes the DKMS or AKMS registration (`dkms remove` / `akms uninstall`)
 2. Unloads the module with `rmmod`
-3. Removes the `.ko` from `/lib/modules/`
+3. Removes the `.ko` from `/lib/modules/` and the AKMS source tree from `/usr/src/`
 4. Removes the `oneUpPower` autoload entry from `/etc/modules` or `/etc/modules-load.d/`
 5. Removes `/etc/modprobe.d/oneUpPower.conf`
 6. Removes `argon-oneup-battery.dtbo` from `/boot/firmware/overlays/`
