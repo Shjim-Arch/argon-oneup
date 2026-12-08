@@ -15,6 +15,14 @@ See [battery/README.md](battery/README.md) for build instructions, installation,
 
 ---
 
+### [`lid/`](lid/README.md) — Lid switch (suspend on close)
+
+A Device Tree overlay that exposes the lid sensor (GPIO27) as a standard lid switch, plus a systemd-logind policy so closing the lid suspends the system to RAM. A resume hook brings the internal panel back after wake-up. Press the power button to wake the system; opening the lid does not wake it, because the Pi 5 cannot use the lid sensor as a wake source. Raspberry Pi has said hibernate support is coming; once it arrives, lid close may use it.
+
+Install with `cd lid && sudo ./setup`, then reboot. See [lid/README.md](lid/README.md) for details, verification, and troubleshooting.
+
+---
+
 ### [`ksystemstats/`](ksystemstats/README.md) — KDE system monitor fix
 
 A fix for the KDE CPU monitor hanging on Raspberry Pi (KDE bug #493093). Patches the view of `/proc/cpuinfo` seen by `ksystemstats` so the CPU plugin works correctly on ARM, without affecting the rest of the system.

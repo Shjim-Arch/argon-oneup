@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# argon-oneup-hdmi-redetect — systemd-sleep hook (installed to
+# /usr/lib/systemd/system-sleep/).
+#
+# When the lid is closed the internal panel powers down and drops HDMI
+# hot-plug detect (HPD), so the connector goes "disconnected".  If the lid is
+# opened while the system is suspended, the reconnect happens during sleep
+# and vc4 never sees it: after resume the connector stays "disconnected", the
+# compositor falls back to a headless output and the screen stays dark even
+# though the system is running.
+#
+# On resume, probe every HDMI port once, then keep probing the panel
+# (HDMI-A-2) once a second until it reports "connected" (up to 15 s).  The probe runs in a
+# separate transient unit so it does not delay the end of resume.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PANEL=HDMI-A-2      # the internal panel's connector
+TRIES=15            # one probe per second
+
+probe() {   # probe connector $1 if not connected; succeed if connected
+    [ -e "$1/status" ] || return 1
+    [ "$(cat "$1/status")" = connected ] && return 0
+    echo detect > "$1/status" 2>/dev/null
+    if [ "$(cat "$1/status")" = connected ]; then
+        echo "${1##*/}: re-detected after resume"
+        return 0
+    fi
+    return 1
+}
+
+redetect() {
+    # One probe of every HDMI port, in case an external monitor was
+    # plugged in while the system was asleep.
+    for c in /sys/class/drm/card*-HDMI-A-*; do
+        probe "$c"
+    done
+    # Then keep retrying only the panel until it reports connected.  If the
+    # lid is still closed this gives up after $TRIES s; opening the lid later
+    # raises a normal hot-plug event that the kernel sees while awake.
+    i=1
+    while [ "$i" -lt "$TRIES" ]; do
+        for c in /sys/class/drm/card*-"$PANEL"; do
+            probe "$c" && return 0
+        done
+        i=$((i + 1))
+        sleep 1
+    done
+    echo "$PANEL: still disconnected after ${TRIES} s (lid closed?)"
+}
+
+case "$1" in
+    post)
+        # Pass "run" so the transient unit executes the probe loop.
+        systemd-run --no-block --quiet --collect \
+            --unit=argon-oneup-hdmi-redetect -p Type=oneshot \
+            "$0" run
+        ;;
+    run)
+        redetect
+        ;;
+esac
+exit 0
