@@ -1,17 +1,47 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# remove — undo ./setup: remove the lid-switch overlay logind drop-in and resume hook.
+# remove — undo ./setup: remove the lid-switch overlay, lid-close policy and
+# resume hook.
 
 set -euo pipefail
 
-OVERLAY_NAME=argon-oneup-lid
-CONFIG_TXT=/boot/firmware/config.txt
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 
-sudo rm -vf "/boot/firmware/overlays/${OVERLAY_NAME}.dtbo"
+# shellcheck source=lib.sh
+source "$SCRIPT_DIR/lib.sh"
+
+OVERLAY_NAME=argon-oneup-lid
+SLEEP_HOOK=argon-oneup-hdmi-redetect
+
+detect_boot_paths
+detect_logind
+
+sudo rm -vf "$OVERLAY_DIR/${OVERLAY_NAME}.dtbo"
 if [[ -f "$CONFIG_TXT" ]]; then
     sudo sed -i "/^dtoverlay=${OVERLAY_NAME}\$/d" "$CONFIG_TXT"
 fi
-sudo rm -vf "/etc/systemd/logind.conf.d/${OVERLAY_NAME}.conf"
-sudo rm -vf /usr/lib/systemd/system-sleep/argon-oneup-hdmi-redetect
+
+case "$LOGIND_KIND" in
+    systemd)
+        sudo rm -vf "$LOGIND_CONF_DIR/${OVERLAY_NAME}.conf"
+        ;;
+    elogind)
+        if [[ -f "$LOGIND_CONF" ]]; then
+            tmp=$(mktemp)
+            strip_elogind_block "$LOGIND_CONF" > "$tmp"
+            sudo tee "$LOGIND_CONF" < "$tmp" > /dev/null
+            rm -f "$tmp"
+            echo "Removed the argon-oneup-lid block from $LOGIND_CONF"
+        fi
+        ;;
+    *)
+        ;;
+esac
+
+if [[ -n "$SLEEP_HOOK_DIR" ]]; then
+    sudo rm -vf "$SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+fi
+
 echo "Lid switch removed. Reboot for the change to take effect."
 sync

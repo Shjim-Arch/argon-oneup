@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# argon-oneup-hdmi-redetect — systemd-sleep hook (installed to
-# /usr/lib/systemd/system-sleep/).
+# argon-oneup-hdmi-redetect — systemd-sleep / elogind system-sleep hook
+# (installed to /usr/lib/systemd/system-sleep/ on systemd systems, or
+# /etc/elogind/system-sleep/ on elogind systems).
 #
 # When the lid is closed the internal panel powers down and drops HDMI
 # hot-plug detect (HPD), so the connector goes "disconnected".  If the lid is
@@ -51,10 +52,20 @@ redetect() {
 
 case "$1" in
     post)
-        # Pass "run" so the transient unit executes the probe loop.
-        systemd-run --no-block --quiet --collect \
-            --unit=argon-oneup-hdmi-redetect -p Type=oneshot \
-            "$0" run
+        if command -v systemd-run >/dev/null 2>&1; then
+            # Pass "run" so the transient unit executes the probe loop.
+            systemd-run --no-block --quiet --collect \
+                --unit=argon-oneup-hdmi-redetect -p Type=oneshot \
+                "$0" run
+        else
+            # elogind / OpenRC: no systemd-run.  Detach so resume is not
+            # delayed by the probe loop.
+            if command -v setsid >/dev/null 2>&1; then
+                setsid "$0" run >/dev/null 2>&1 &
+            else
+                "$0" run >/dev/null 2>&1 &
+            fi
+        fi
         ;;
     run)
         redetect

@@ -9,6 +9,12 @@ when the lid is closed.
 Suspend support requires a kernel/OS that provides suspend-to-RAM
 (`cat /sys/power/state` must list `mem`).
 
+> [!NOTE]
+> On Alpine Linux the `linux-rpi` package is built with `CONFIG_SUSPEND`
+> disabled, so `/sys/power/state` is empty and lid close cannot suspend.
+> Rebuild the kernel with `CONFIG_SUSPEND=y` before expecting the lid switch
+> to work. The overlay can be installed without it, but it will be inert.
+
 ## Install / remove
 
 ```bash
@@ -20,20 +26,35 @@ sudo ./remove              # undo; reboot afterwards
 If the vendor `argononeupd` service is installed, disable it. It claims GPIO27
 and blocks the overlay.
 
+### Alpine Linux (elogind)
+
+`setup` detects the boot layout and the logind implementation:
+
+- Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
+- systemd: drop-in in `/etc/systemd/logind.conf.d/`, resume hook in
+  `/usr/lib/systemd/system-sleep/`
+- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, resume
+  hook in `/etc/elogind/system-sleep/`
+
+The resume hook uses `systemd-run` when available and otherwise detaches the
+probe loop with `setsid`.
+
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
-| `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/`; sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
-| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/`; re-probes the HDMI connectors after resume (see below) |
+| `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
+| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); re-probes the HDMI connectors after resume (see below) |
 
 ## Verify
 
 ```bash
 grep -A5 argon_oneup_lid /proc/bus/input/devices   # find eventN (Handlers=)
 sudo evtest /dev/input/eventN       # close lid → SW_LID 1, open → SW_LID 0
+# systemd:
 journalctl -b -u systemd-logind | grep -i lid
+# elogind: check your syslog / dmesg for the lid switch events
 ```
 
 If `evtest` shows the values reversed, change `gpios = <&gpio 27 1>` to
