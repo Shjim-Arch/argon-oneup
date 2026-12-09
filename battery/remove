@@ -6,20 +6,33 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
+# DKMS-managed install (Debian/Fedora).
 sudo dkms remove -m oneUpPower -v 1.0 --all 2>/dev/null || true
 # Belt-and-braces: dkms remove --all can leave behind a stale
 # /var/lib/dkms/oneUpPower/1.0 directory (e.g. for a kernel whose build tree
 # no longer exists), which then makes a later `dkms add` fail with
 # "DKMS tree already contains: oneUpPower/1.0".
 sudo rm -rf /var/lib/dkms/oneUpPower/1.0
+
+# AKMS-managed install (Alpine).
+if command -v akms >/dev/null 2>&1; then
+    sudo akms uninstall -k "$(uname -r)" oneUpPower/1.0 2>/dev/null || true
+    sudo akms unbuild -k "$(uname -r)" oneUpPower/1.0 2>/dev/null || true
+fi
+sudo rm -rf /usr/src/oneUpPower-1.0
+
 sudo rmmod oneUpPower 2>/dev/null || true
 sudo rm -vf /lib/modules/$(uname -r)/kernel/drivers/power/supply/oneUpPower.ko
+sudo rm -f /lib/modules/$(uname -r)/kernel/extra/akms/oneUpPower.ko*
 remove_module_autoload
 sudo rm -vf "$ONEUP_MODPROBE_CONF"
 sudo depmod -a
 
-# Remove the Device Tree overlay and its config.txt entry.
+# Remove the Device Tree overlay and its boot-config entry.  The active
+# overlay/config paths depend on the distribution (see detect_boot_paths).
 # A reboot is required for the firmware to stop applying the overlay.
+detect_boot_paths
+cleanup_legacy_boot_paths
 sudo rm -vf "$ONEUP_OVERLAY_DIR/argon-oneup-battery.dtbo"
 if [[ -f "$ONEUP_CONFIG_TXT" ]]; then
     sudo sed -i '/dtoverlay=argon-oneup-battery/d' "$ONEUP_CONFIG_TXT"

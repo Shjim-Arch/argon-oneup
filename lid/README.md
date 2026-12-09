@@ -9,6 +9,12 @@ when the lid is closed.
 Suspend support requires a kernel/OS that provides suspend-to-RAM
 (`cat /sys/power/state` must list `mem`).
 
+> [!NOTE]
+> On Alpine Linux the `linux-rpi` package is built with `CONFIG_SUSPEND`
+> disabled, so `/sys/power/state` is empty and lid close cannot suspend.
+> Rebuild the kernel with `CONFIG_SUSPEND=y` before expecting the lid switch
+> to work. The overlay can be installed without it, but it will be inert.
+
 ## Install / remove
 
 ```bash
@@ -20,20 +26,63 @@ sudo ./remove              # undo; reboot afterwards
 If the vendor `argononeupd` service is installed, disable it. It claims GPIO27
 and blocks the overlay.
 
+### Alpine Linux (elogind)
+
+`setup` detects the boot layout and the logind implementation:
+
+- Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
+- systemd: drop-in in `/etc/systemd/logind.conf.d/`, resume hook in
+  `/usr/lib/systemd/system-sleep/`
+- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, resume
+  hook in `/etc/elogind/system-sleep/`
+
+The resume hook uses `systemd-run` when available and otherwise detaches the
+probe loop with `setsid`.
+
+### Desktops that grab the lid switch (XFCE, elogind)
+
+`xfce4-power-manager` takes the lid switch away from logind, and its own lid
+action only runs when it believes no external display is connected. The
+built-in panel is on HDMI, so it always believes that: closing the lid blanks
+the display instead of suspending, and logind never receives a request. The
+symptom is `Lid closed.` in the log with no `Suspending...` after it.
+
+Hand the switch back to logind:
+
+```bash
+xfconf-query -c xfce4-power-manager \
+  -p /xfce4-power-manager/logind-handle-lid-switch -n -t bool -s true
+```
+
+With that set, `HandleLidSwitchDocked=suspend` from this repository covers the
+"panel looks like an external display" case.
+
+Consider disabling DPMS too. The internal panel does not resync after DPMS
+off: the system keeps running, but the screen stays black and keypresses do
+not bring it back, which is easy to mistake for a hung machine.
+
+```bash
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false
+```
+
+`setup` prints both hints when it detects `xfce4-power-manager`.
+
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
-| `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/`; sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
-| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/`; re-probes the HDMI connectors after resume (see below) |
+| `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
+| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); re-probes the HDMI connectors after resume (see below) |
 
 ## Verify
 
 ```bash
 grep -A5 argon_oneup_lid /proc/bus/input/devices   # find eventN (Handlers=)
 sudo evtest /dev/input/eventN       # close lid → SW_LID 1, open → SW_LID 0
+# systemd:
 journalctl -b -u systemd-logind | grep -i lid
+# elogind: check your syslog / dmesg for the lid switch events
 ```
 
 If `evtest` shows the values reversed, change `gpios = <&gpio 27 1>` to
@@ -45,6 +94,12 @@ If a desktop environment is running, its own lid setting can override logind
 ## Waking on lid open
 
 Opening the lid does **not** wake the system. Press the power button to wake it.
+
+> [!NOTE]
+> On a CM5 Lite with Alpine, resume twice happened in the same second as
+> `Lid opened`, with no power-key event logged, so lid-open wake appeared to
+> work there. No wakeup source was reported and upstream reports the opposite
+> on a Pi 5. Treat the power button as the reliable way to wake.
 
 The lid GPIO is on RP1, which cannot act as a wake source. Do not add
 `wakeup-source` to the overlay. With it, gpio-keys fails its suspend callback

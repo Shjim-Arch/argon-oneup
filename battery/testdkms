@@ -10,13 +10,32 @@
 #   4. AUTOINSTALL flag    — dkms.conf has AUTOINSTALL=yes
 #   5. Kernel-update sim   — remove .ko then dkms install, verify full cycle
 #   6. Module load         — modprobe succeeds after clean unload
-#   7. Device Tree overlay — .dtbo and config.txt entry present
+#   7. Device Tree overlay — .dtbo and boot-config entry present
 #
 # Usage: sudo ./testdkms
 #
 # Exit codes:  0 = all tests passed   1 = one or more tests failed
 
 set -uo pipefail
+
+# Alpine Linux uses AKMS, not DKMS.  Report the AKMS state instead of running
+# the DKMS-specific checks below.
+DISTRO_ID=""
+if [[ -r /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    DISTRO_ID="${ID:-}"
+fi
+if [[ "$DISTRO_ID" == "alpine" ]]; then
+    echo "Alpine Linux uses AKMS, not DKMS."
+    if command -v akms >/dev/null 2>&1; then
+        akms status || true
+    else
+        echo "akms is not installed."
+    fi
+    echo "Verify the loaded module with: modinfo -n oneUpPower"
+    exit 0
+fi
 
 MODULE=oneUpPower
 VERSION=1.0
@@ -264,8 +283,17 @@ fi
 section "7. Device Tree Overlay"
 # ─────────────────────────────────────────────────────────────────────────────
 
-dtbo_installed="/boot/overlays/argon-oneup-battery.dtbo"
-config_txt="/boot/config.txt"
+if [[ -f /boot/usercfg.txt ]]; then
+    boot_overlay_dir="/boot/overlays"
+    config_txt="/boot/usercfg.txt"
+elif [[ -f /boot/firmware/config.txt ]]; then
+    boot_overlay_dir="/boot/firmware/overlays"
+    config_txt="/boot/firmware/config.txt"
+else
+    boot_overlay_dir="/boot/overlays"
+    config_txt="/boot/config.txt"
+fi
+dtbo_installed="$boot_overlay_dir/argon-oneup-battery.dtbo"
 
 if [[ -f "$dtbo_installed" ]]; then
     pass "DT overlay installed: $dtbo_installed"
@@ -280,7 +308,7 @@ if [[ -f "$config_txt" ]]; then
         fail "dtoverlay=argon-oneup-battery missing from $config_txt — run sudo ./setup"
     fi
 else
-    skip "config.txt check" "/boot/config.txt not found"
+    skip "boot config check" "$config_txt not found"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────

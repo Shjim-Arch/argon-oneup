@@ -1,0 +1,14 @@
+# AKMBUILD for the Argon ONE UP battery driver.
+#
+# AKMS builds this module for each installed kernel and the APK kernel hook
+# rebuilds it automatically after a kernel upgrade.  Install the source tree
+# under /usr/src and run:
+#
+#     sudo akms install -r /usr/src/oneUpPower-1.0
+#
+# The default AKMS build function is sufficient: the kernel's M= build uses
+# the top-level Makefile in this directory.
+
+modname=oneUpPower
+modver=1.0
+built_modules='oneUpPower.ko'
