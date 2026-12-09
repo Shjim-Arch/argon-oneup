@@ -1,9 +1,9 @@
 # Argon ONE UP
 
-Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5). Primarily targets 64-bit Raspberry Pi OS, with Fedora/RHEL-compatible and Alpine (AKMS) install paths for the battery driver scripts.
+Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5). Primarily targets 64-bit Raspberry Pi OS, with Arch Linux ARM, Fedora/RHEL-compatible and Alpine (AKMS) install paths for the battery driver scripts.
 
 > [!NOTE]
-> The broader project is still centered on 64-bit Raspberry Pi OS. The `battery/` installer now handles Debian/Ubuntu-style systems, Fedora/RHEL-style systems, and Alpine Linux (via AKMS), but the rest of the repository is still documented around Raspberry Pi OS assumptions.
+> The broader project is still centered on 64-bit Raspberry Pi OS. The `battery/` installer now handles Debian/Ubuntu-style systems, Arch Linux ARM, Fedora/RHEL-style systems, and Alpine Linux (via AKMS), but the rest of the repository is still documented around Raspberry Pi OS assumptions.
 
 ## Components
 
@@ -19,7 +19,7 @@ See [battery/README.md](battery/README.md) for build instructions, installation,
 
 A Device Tree overlay that exposes the lid sensor (GPIO27) as a standard lid switch, plus a systemd-logind policy so closing the lid suspends the system to RAM. A resume hook brings the internal panel back after wake-up. Press the power button to wake the system; opening the lid does not wake it, because the Pi 5 cannot use the lid sensor as a wake source. Raspberry Pi has said hibernate support is coming; once it arrives, lid close may use it.
 
-Install with `cd lid && sudo ./setup`, then reboot. See [lid/README.md](lid/README.md) for details, verification, and troubleshooting.
+Install with `cd lid && sudo ./setup`, then reboot. See [lid/README.md](lid/README.md) for details, verification, and troubleshooting. On Alpine Linux the stock kernel has suspend disabled; rebuild `linux-rpi` first as described in [Alpine Linux: rebuilding `linux-rpi` for suspend](lid/README.md#alpine-linux-rebuilding-linux-rpi-for-suspend).
 
 ---
 

@@ -10,10 +10,12 @@ Suspend support requires a kernel/OS that provides suspend-to-RAM
 (`cat /sys/power/state` must list `mem`).
 
 > [!NOTE]
-> On Alpine Linux the `linux-rpi` package is built with `CONFIG_SUSPEND`
+> On Alpine Linux the stock `linux-rpi` package is built with `CONFIG_SUSPEND`
 > disabled, so `/sys/power/state` is empty and lid close cannot suspend.
 > Rebuild the kernel with `CONFIG_SUSPEND=y` before expecting the lid switch
-> to work. The overlay can be installed without it, but it will be inert.
+> to work; the exact change and recipe are in
+> [Alpine Linux: rebuilding `linux-rpi` for suspend](#alpine-linux-rebuilding-linux-rpi-for-suspend).
+> The overlay can be installed without it, but it will be inert.
 
 ## Install / remove
 
@@ -67,6 +69,105 @@ xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s fals
 
 `setup` prints both hints when it detects `xfce4-power-manager`.
 
+## Alpine Linux: rebuilding `linux-rpi` for suspend
+
+Alpine's stock `main/linux-rpi` is built without suspend-to-RAM: its generated
+config contains `# CONFIG_SUSPEND is not set`. For 6.18.66-r0 (aports
+`ca91951`, pkgrel 0) this means `/sys/power/state` is empty, so neither
+elogind nor `systemctl suspend` can put the machine to sleep.
+
+Only one option has to change. The stock config already carries everything
+else arm64 suspend needs:
+
+| Option | Stock 6.18.66-r0 | Change |
+|--------|------------------|--------|
+| `CONFIG_SUSPEND` | not set | `=y` |
+| `CONFIG_PM` | `=y` | unchanged |
+| `CONFIG_ARCH_SUSPEND_POSSIBLE` | `=y` | unchanged |
+| `CONFIG_ARM_PSCI_FW` | `=y` | unchanged |
+| `CONFIG_CPU_IDLE` | `=y` | unchanged |
+
+With `CONFIG_SUSPEND=y`, `make olddefconfig` also selects
+`CONFIG_SUSPEND_FREEZER`, `CONFIG_PM_SLEEP`, `CONFIG_PM_SLEEP_SMP`,
+`CONFIG_PM_SLEEP_DEBUG`, `CONFIG_PM_GENERIC_DOMAINS_SLEEP`, `CONFIG_FW_CACHE`
+and `CONFIG_VT_CONSOLE_SLEEP`. This was verified by diffing the config inside
+the rebuilt `linux-rpi-6.18.66-r1.apk` against the stock
+`linux-rpi-6.18.66-r0.apk`: the only other differences are newly visible
+`# ... is not set` lines for kexec and `FSL_RCPM`, features that were not
+enabled before either.
+
+The change itself is small: append `CONFIG_SUSPEND=y` to
+`main/linux-rpi/common-changes.config`, bump `pkgrel`, and refresh the config
+checksum. `lid/kernel/suspend.config` in this repository is a ready-to-append
+fragment with that one line.
+
+### Rebuild recipe
+
+An `aports` checkout is required. The build takes roughly 1–3 hours on four
+cores, so do it on the Pi (or cross-build) when you can leave it alone.
+
+```bash
+sudo apk add alpine-sdk                    # abuild, build-base, git, ...
+sudo apk add sed installkernel bc linux-headers bison flex m4 \
+    openssl-dev findutils mawk             # linux-rpi makedepends
+cd aports/main/linux-rpi                   # or a sparse checkout of it
+```
+
+If `abuild` has never run on this machine, create and trust a signing key
+first; the resulting packages can then be installed with plain `apk add`:
+
+```bash
+abuild-keygen -a -i
+```
+
+Apply the change and update the checksum:
+
+```bash
+cat ~/argon-oneup/lid/kernel/suspend.config >> common-changes.config
+sed -i 's/^pkgrel=.*/pkgrel=1/' APKBUILD
+abuild checksum                            # updates sha512sum for the config
+```
+
+Optionally generate the config without compiling the kernel, to confirm the
+option took effect:
+
+```bash
+abuild unpack && abuild prepare
+grep -E '^CONFIG_(SUSPEND|PM_SLEEP|PM)=' src/build-rpi.aarch64/.config
+```
+
+It should print `CONFIG_SUSPEND=y`, `CONFIG_PM_SLEEP=y`, `CONFIG_PM=y`.
+
+Build, then install `linux-rpi` **and** `linux-rpi-dev` in the same `apk add`
+so the AKMS kernel hook has headers available when it rebuilds `oneUpPower`:
+
+```bash
+abuild -r
+sudo apk add ~/packages/main/aarch64/linux-rpi-6.18.66-r1.apk \
+             ~/packages/main/aarch64/linux-rpi-dev-6.18.66-r1.apk
+sudo reboot
+```
+
+After rebooting:
+
+```bash
+uname -r                                  # 6.18.66-1-rpi
+grep '^CONFIG_SUSPEND=y' /boot/config-$(uname -r)
+cat /sys/power/state                      # must list "mem"
+akms status                               # oneUpPower built for the new kernel
+```
+
+If AKMS has not rebuilt the module for the new kernel, run
+`cd ~/argon-oneup/battery && sudo ./setup`, then re-run the lid setup if
+needed.
+
+> [!WARNING]
+> A later `apk upgrade` of `linux-rpi` replaces this kernel with Alpine's
+> stock one and lid suspend stops working again. Rebuild from the same aports
+> tree after each kernel update, or pin `linux-rpi` and `linux-rpi-dev` in
+> `/etc/apk/world`. Pinning also blocks kernel security updates, so decide
+> deliberately.
+
 ## Files
 
 | File | Purpose |
@@ -74,6 +175,7 @@ xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s fals
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
 | `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
 | `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); re-probes the HDMI connectors after resume (see below) |
+| `kernel/suspend.config` | Fragment to append to Alpine's `main/linux-rpi/common-changes.config` when rebuilding the kernel with suspend support (see above) |
 
 ## Verify
 
