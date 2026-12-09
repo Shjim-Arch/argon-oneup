@@ -8,9 +8,9 @@
 #   sudo ./setup clean    Remove build artefacts (module and overlay objects).
 #
 # This script replaces firsttime, build, install, and setupdkms.
-# The module is managed by DKMS on Debian/Fedora and by AKMS on Alpine, so it
-# is rebuilt automatically on kernel updates.  See README-AKMS.md for the
-# Alpine/AKMS details.
+# The module is managed by DKMS on Debian/Arch/Fedora and by AKMS on Alpine,
+# so it is rebuilt automatically on kernel updates.  See README-AKMS.md for
+# the Alpine/AKMS details.
 
 set -euo pipefail
 
@@ -95,9 +95,8 @@ install_deps() {
             ;;
         arch|archarm)
             # Arch Linux / Arch Linux ARM. The kernel headers package matching
-            # the running kernel (e.g. linux-rpi-16k-headers) must already be
-            # installed so that /lib/modules/$(uname -r)/build exists; this is
-            # verified by ensure_kernel_headers below.
+            # the running kernel (e.g. linux-rpi-16k-headers) is installed by
+            # ensure_kernel_headers below if it is missing.
             pkg_manager=(pacman -S --needed --noconfirm)
             packages=(base-devel dkms dtc)
             ;;
@@ -146,11 +145,12 @@ build_overlay() {
             || echo "WARNING: dtc failed; overlay was not built."
     else
         echo "WARNING: dtc not found — skipping overlay build."
-        echo "  Install device-tree-compiler and run setup again."
+        echo "  Install the device tree compiler (dtc / device-tree-compiler)"
+        echo "  with your distribution's package manager and run setup again."
     fi
 }
 
-# ── 3a. Register and install with DKMS (Debian/Fedora) ──────────────────────
+# ── 3a. Register and install with DKMS (Debian/Arch/Fedora) ─────────────────
 
 setup_dkms() {
     banner "Setting up DKMS"

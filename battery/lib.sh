@@ -45,9 +45,9 @@ detect_distro() {
 # Select the Raspberry Pi boot layout for the detected distribution.
 #
 # Raspberry Pi OS / Debian / Ubuntu keep the firmware files under
-# /boot/firmware.  Alpine and Fedora mount the boot partition at /boot, use
-# /boot/overlays, and read the user configuration from usercfg.txt (Alpine) or
-# config.txt (Fedora).
+# /boot/firmware.  Arch, Alpine and Fedora mount the boot partition at /boot,
+# use /boot/overlays, and read the user configuration from config.txt (Arch,
+# Fedora) or usercfg.txt (Alpine).
 detect_boot_paths() {
     detect_distro
 
@@ -116,7 +116,7 @@ cleanup_legacy_boot_paths() {
 }
 
 ensure_kernel_headers() {
-    local kernel_release flavor meta apt_updated=0
+    local kernel_release flavor meta apt_updated=0 headers_pkg
     kernel_release="$(uname -r)"
 
     detect_distro
@@ -150,6 +150,20 @@ ensure_kernel_headers() {
             echo "Kernel headers for ${kernel_release} not found; installing linux-headers-${kernel_release}..."
             [[ "$apt_updated" -eq 1 ]] || sudo apt-get update
             sudo apt-get install -y "linux-headers-${kernel_release}"
+            ;;
+        arch)
+            # Arch Linux ARM splits the headers into a package matching the
+            # running kernel (linux-rpi-headers or linux-rpi-16k-headers).
+            headers_pkg="linux-rpi-headers"
+            if [[ "$kernel_release" == *-16k ]]; then
+                headers_pkg="linux-rpi-16k-headers"
+            fi
+            if pacman -Si "$headers_pkg" >/dev/null 2>&1; then
+                echo "Kernel headers for ${kernel_release} not found; installing ${headers_pkg}..."
+                sudo pacman -S --needed --noconfirm "$headers_pkg"
+            else
+                echo "Kernel headers for ${kernel_release} not found; install the headers package matching your kernel (e.g. ${headers_pkg})." >&2
+            fi
             ;;
         *)
             echo "Kernel headers for ${kernel_release} not found and automatic installation is not supported for ${DISTRO_PRETTY_NAME}." >&2
