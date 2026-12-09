@@ -18,6 +18,7 @@ else
     echo "Warning: dtc not found; skipping overlay build."
     echo "Install the device tree compiler to build the overlay:"
     echo "  Debian/Ubuntu: sudo apt install device-tree-compiler"
+    echo "  Arch:          sudo pacman -S dtc"
     echo "  Alpine:        sudo apk add dtc"
     echo "  Fedora:        sudo dnf install dtc"
 fi

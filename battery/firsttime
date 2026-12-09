@@ -36,6 +36,25 @@ case $PLATFORM in
         PACKAGES=(build-base linux-rpi-dev dtc akms)
         ;;
 
+    arch | archarm)
+        echo "Installing for $OSNAME"
+        PACKAGE_MANAGER=(sudo pacman -S --needed --noconfirm)
+        PACKAGES=(base-devel dkms dtc)
+
+        # Arch Linux ARM splits the kernel headers into a package that must
+        # match the running kernel (linux-rpi-headers or linux-rpi-16k-headers).
+        KERNEL_HEADERS="linux-rpi-headers"
+        if [[ "$(uname -r)" == *-16k ]]; then
+            KERNEL_HEADERS="linux-rpi-16k-headers"
+        fi
+        if pacman -Si "$KERNEL_HEADERS" >/dev/null 2>&1; then
+            PACKAGES+=("$KERNEL_HEADERS")
+        else
+            echo "Warning: $KERNEL_HEADERS not found."
+            echo "Install the headers package matching $(uname -r) before building."
+        fi
+        ;;
+
     ubuntu)
         echo "Installing for $OSNAME"
         PACKAGE_MANAGER=(sudo apt install -y)
