@@ -3,10 +3,14 @@
 # Shared helpers for lid/setup and lid/remove.
 
 # Pick the Raspberry Pi boot layout used by this distribution.
+# Read os-release defensively: a missing file must not abort setup under
+# set -e, it just means we fall back to guessing from the directory layout.
 detect_boot_paths() {
-    local distro_id distro_like
-    distro_id="$(. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}")"
-    distro_like="$(. /etc/os-release 2>/dev/null && printf '%s' "${ID_LIKE:-}")"
+    local distro_id= distro_like=
+    if [[ -r /etc/os-release ]]; then
+        distro_id="$(. /etc/os-release 2>/dev/null; printf '%s' "${ID:-}")"
+        distro_like="$(. /etc/os-release 2>/dev/null; printf '%s' "${ID_LIKE:-}")"
+    fi
 
     case "$distro_id $distro_like" in
         *alpine*)

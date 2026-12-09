@@ -85,6 +85,23 @@ elif command -v rc-service >/dev/null 2>&1 &&
     echo "         Disable it (sudo rc-service argononeupd stop) or the"
     echo "         lid switch overlay will fail to bind."
 fi
+if command -v xfce4-power-manager >/dev/null 2>&1; then
+    echo "Warning: xfce4-power-manager is installed. It takes the lid switch"
+    echo "         away from logind, and its own lid action only runs when it"
+    echo "         thinks no external display is connected. That is always"
+    echo "         true here, because the built-in panel is on HDMI - so the"
+    echo "         lid only blanks the display and never suspends. Hand the"
+    echo "         switch back to logind:"
+    echo
+    echo "           xfconf-query -c xfce4-power-manager \\"
+    echo "             -p /xfce4-power-manager/logind-handle-lid-switch \\"
+    echo "             -n -t bool -s true"
+    echo
+    echo "         Consider disabling DPMS too: this panel does not resync"
+    echo "         after DPMS off, so a blanked screen looks like a dead"
+    echo "         machine until the output is re-enabled by hand."
+fi
+
 if ! command -v dtc >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
         sudo apt-get install -y device-tree-compiler
