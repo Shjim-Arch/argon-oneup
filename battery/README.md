@@ -31,7 +31,7 @@ and deploy it; a reboot is required to activate the overlay.
 
 Run the unified setup script once as root. It installs build dependencies,
 compiles the module and Device Tree overlay, registers the driver with DKMS
-(Debian/Fedora) or AKMS (Alpine), and loads the module immediately:
+(Debian/Arch/Fedora) or AKMS (Alpine), and loads the module immediately:
 
 ```bash
 sudo ./setup
@@ -80,7 +80,7 @@ Tree. After rebooting the kernel calls `probe()` automatically and `BAT0` and
 | Raspberry Pi OS / Debian | `build-essential`, `dkms`, `device-tree-compiler`, plus the kernel headers metapackage for the running kernel (e.g. `linux-headers-rpi-2712` on Pi 5 / CM5) |
 | Ubuntu | `build-essential`, `linux-headers-<uname -r>`, `dkms`, `device-tree-compiler` |
 | Fedora / RHEL family | `gcc`, `make`, `dkms`, `dtc`, kernel devel matching the running kernel |
-| Arch Linux / Arch ARM | `base-devel`, `dkms`, `dtc`, plus `linux-rpi-16k-headers` (or the headers package matching the running kernel) |
+| Arch Linux / Arch Linux ARM | `base-devel`, `dkms`, `dtc`, plus `linux-rpi-16k-headers` (or the headers package matching the running kernel) |
 | Alpine | `build-base`, `linux-rpi-dev`, `dtc`, `akms` |
 
 ### Boot paths by OS
@@ -92,7 +92,7 @@ detected distribution:
 |----|-------------------|--------------------|
 | Raspberry Pi OS / Debian / Ubuntu | `/boot/firmware/overlays/` | `/boot/firmware/config.txt` |
 | Alpine | `/boot/overlays/` | `/boot/usercfg.txt` |
-| Arch Linux / Arch ARM | `/boot/overlays/` | `/boot/config.txt` |
+| Arch Linux / Arch Linux ARM | `/boot/overlays/` | `/boot/config.txt` |
 | Fedora / RHEL family | `/boot/overlays/` | `/boot/config.txt` |
 
 On Alpine the firmware reads `/boot/usercfg.txt` (via `include usercfg.txt`
@@ -112,6 +112,13 @@ selected automatically — e.g. `kernel-rpi5-devel-$(uname -r)` on Pi 5.
 
 On Fedora add `dtparam=i2c_arm=on` to `/boot/config.txt` for battery state
 to be reported correctly.
+
+On Arch Linux ARM `setup` installs the kernel headers package matching the
+running kernel (`linux-rpi-16k-headers` for `*-16k` kernels, otherwise
+`linux-rpi-headers`).
+
+On Arch Linux ARM add `dtparam=i2c_arm=on` to `/boot/config.txt` if I2C is not
+already enabled.
 
 On Alpine add `dtparam=i2c_arm=on` to `/boot/usercfg.txt` if I2C is not
 already enabled.
@@ -173,7 +180,7 @@ Fully uninstalls the driver. Specifically:
 4. Removes the `oneUpPower` autoload entry from `/etc/modules` or `/etc/modules-load.d/`
 5. Removes `/etc/modprobe.d/oneUpPower.conf`
 6. Removes `argon-oneup-battery.dtbo` from the distribution's overlay directory
-7. Removes the `dtoverlay=argon-oneup-battery` line from the active boot configuration, and cleans up stale `/boot/firmware` copies on Alpine/Fedora
+7. Removes the `dtoverlay=argon-oneup-battery` line from the active boot configuration, and cleans up stale `/boot/firmware` copies on Alpine/Arch/Fedora
 
 **A reboot is required** for the firmware to stop applying the overlay.
 

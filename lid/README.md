@@ -28,10 +28,14 @@ sudo ./remove              # undo; reboot afterwards
 If the vendor `argononeupd` service is installed, disable it. It claims GPIO27
 and blocks the overlay.
 
-### Alpine Linux (elogind)
+### Boot layout and logind
 
 `setup` detects the boot layout and the logind implementation:
 
+- Raspberry Pi OS / Debian / Ubuntu: overlay in `/boot/firmware/overlays/`,
+  `dtoverlay=` in `/boot/firmware/config.txt`
+- Arch Linux ARM / Fedora: overlay in `/boot/overlays/`, `dtoverlay=` in
+  `/boot/config.txt`
 - Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
 - systemd: drop-in in `/etc/systemd/logind.conf.d/`, resume hook in
   `/usr/lib/systemd/system-sleep/`

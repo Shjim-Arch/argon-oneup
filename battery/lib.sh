@@ -79,9 +79,9 @@ detect_boot_paths() {
 }
 
 # Remove files written by older versions of these scripts that assumed the
-# Debian /boot/firmware layout.  On Alpine and Fedora the firmware does not
-# read that path, so a stale copy there is misleading (and the overlay may not
-# load).  Only remove our own artifacts.
+# Debian /boot/firmware layout.  On Arch, Alpine and Fedora the firmware does
+# not read that path, so a stale copy there is misleading (and the overlay may
+# not load).  Only remove our own artifacts.
 cleanup_legacy_boot_paths() {
     local legacy_overlay="/boot/firmware/overlays/argon-oneup-battery.dtbo"
     local legacy_config="/boot/firmware/config.txt"
@@ -248,7 +248,7 @@ install_overlay() {
     sudo cp -vf "$dtbo_src" "$ONEUP_OVERLAY_DIR/"
 
     # Clean up copies written to /boot/firmware by older versions when the
-    # active layout is /boot (Alpine/Fedora).
+    # active layout is /boot (Arch/Alpine/Fedora).
     cleanup_legacy_boot_paths
 
     if ! grep -qF "dtoverlay=argon-oneup-battery" "$ONEUP_CONFIG_TXT"; then

@@ -299,7 +299,7 @@ The driver only shuts down when all of these are true:
 ## Notes for upstreaming
 
 - AKMS support is Alpine-specific. Keep the existing DKMS path for
-  Debian/Ubuntu and Fedora/RHEL.
+  Debian/Ubuntu, Arch Linux ARM, and Fedora/RHEL.
 - The default AKMS build is sufficient: the top-level `Makefile` provides
   `obj-m += oneUpPower.o`, so no custom `build()` function is needed in
   `AKMBUILD`.

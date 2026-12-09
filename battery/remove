@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
-# DKMS-managed install (Debian/Fedora).
+# DKMS-managed install (Debian/Arch/Fedora).
 sudo dkms remove -m oneUpPower -v 1.0 --all 2>/dev/null || true
 # Belt-and-braces: dkms remove --all can leave behind a stale
 # /var/lib/dkms/oneUpPower/1.0 directory (e.g. for a kernel whose build tree
