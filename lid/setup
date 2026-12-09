@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# setup — make the Argon ONE UP lid suspend the system when closed.
+#
+# Usage:
+#   sudo ./setup          Compile and install the lid-switch overlay and the
+#                         systemd-logind drop-in and the resume hook.
+#                         Reboot afterwards.
+#   sudo ./setup clean    Remove build artefacts.
+#
+# The overlay turns GPIO27 (the lid sensor) into a standard SW_LID input
+# switch; systemd-logind then suspends on lid close.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+OVERLAY_NAME=argon-oneup-lid
+OVERLAY_SRC="dts/${OVERLAY_NAME}.dts"
+OVERLAY_DTBO="${OVERLAY_NAME}.dtbo"
+OVERLAY_DIR=/boot/firmware/overlays
+CONFIG_TXT=/boot/firmware/config.txt
+LOGIND_DROPIN_SRC="logind.conf.d/${OVERLAY_NAME}.conf"
+LOGIND_DROPIN_DIR=/etc/systemd/logind.conf.d
+SLEEP_HOOK=argon-oneup-hdmi-redetect
+SLEEP_HOOK_DIR=/usr/lib/systemd/system-sleep
+
+banner() { echo; echo "=== $* ==="; }
+
+if [[ "${1:-}" == "clean" ]]; then
+    rm -vf "$OVERLAY_DTBO"
+    exit 0
+fi
+
+banner "Checking prerequisites"
+if ! grep -qw mem /sys/power/state 2>/dev/null; then
+    echo "Warning: this kernel does not advertise suspend-to-RAM (/sys/power/state lacks 'mem')."
+    echo "         The lid switch will still be installed, but suspend will fail."
+fi
+if systemctl is-active --quiet argononeupd 2>/dev/null; then
+    echo "Warning: the Argon 'argononeupd' service is running and claims GPIO27."
+    echo "         Disable it (sudo systemctl disable --now argononeupd) or the"
+    echo "         lid switch overlay will fail to bind."
+fi
+if ! command -v dtc >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo apt-get install -y device-tree-compiler
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y dtc
+    else
+        echo "ERROR: dtc (device-tree-compiler) is required." >&2
+        exit 1
+    fi
+fi
+
+banner "Building overlay"
+dtc -@ -I dts -O dtb -o "$OVERLAY_DTBO" "$OVERLAY_SRC"
+
+banner "Installing overlay"
+sudo cp -vf "$OVERLAY_DTBO" "$OVERLAY_DIR/"
+if ! grep -qE "^dtoverlay=${OVERLAY_NAME}\b" "$CONFIG_TXT"; then
+    # Make sure the line lands in an [all] section, not a model filter.
+    last_section="$(grep -E '^\[' "$CONFIG_TXT" | tail -n1 || true)"
+    if [[ -n "$last_section" && "$last_section" != "[all]" ]]; then
+        printf '[all]\n' | sudo tee -a "$CONFIG_TXT" > /dev/null
+    fi
+    printf 'dtoverlay=%s\n' "$OVERLAY_NAME" | sudo tee -a "$CONFIG_TXT" > /dev/null
+    echo "Added dtoverlay=${OVERLAY_NAME} to $CONFIG_TXT"
+else
+    echo "dtoverlay=${OVERLAY_NAME} already present in $CONFIG_TXT"
+fi
+
+banner "Installing systemd-logind lid policy"
+sudo install -D -m 0644 "$LOGIND_DROPIN_SRC" "$LOGIND_DROPIN_DIR/${OVERLAY_NAME}.conf"
+echo "Installed $LOGIND_DROPIN_DIR/${OVERLAY_NAME}.conf"
+echo "(logind re-reads it on reboot; do not restart logind in a live session.)"
+
+banner "Installing resume hook (re-detects the panel after resume)"
+sudo install -D -m 0755 "system-sleep/${SLEEP_HOOK}" "$SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+echo "Installed $SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+
+banner "Done"
+echo "Reboot to activate the lid switch."
+echo "Afterwards, closing the lid suspends; press the power button to wake."

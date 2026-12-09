@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * argon-oneup-lid.dts - expose the Argon ONE UP lid sensor as a lid switch.
+ *
+ * The lid sensor is on GPIO27 (RP1). The line is pulled up and reads
+ * 0 when the lid is closed, 1 when it is open (see
+ * archive/latest/argonpowerbutton.py). Declaring it ACTIVE_LOW makes the
+ * gpio-keys driver report SW_LID = 1 when closed, which is what
+ * systemd-logind and desktop power managers expect.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "raspberrypi,5-compute-module";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			argon_oneup_lid: argon_oneup_lid {
+				compatible = "gpio-keys";
+				pinctrl-names = "default";
+				pinctrl-0 = <&argon_oneup_lid_pins>;
+
+				lid-switch {
+					label = "Argon ONE UP Lid";
+					gpios = <&gpio 27 1>;		/* GPIO_ACTIVE_LOW */
+					linux,input-type = <5>;		/* EV_SW */
+					linux,code = <0>;		/* SW_LID */
+					debounce-interval = <50>;
+					/*
+					 * No wakeup-source: the GPIO IRQ comes from RP1, which
+					 * cannot be a wake source.  gpio-keys then fails its
+					 * suspend callback (-ENXIO) and aborts every suspend.
+					 */
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio>;
+		__overlay__ {
+			argon_oneup_lid_pins: argon_oneup_lid_pins {
+				brcm,pins = <27>;
+				brcm,function = <0>;	/* input */
+				brcm,pull = <2>;	/* pull-up */
+			};
+		};
+	};
+};

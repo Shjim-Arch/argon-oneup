@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# remove — undo ./setup: remove the lid-switch overlay logind drop-in and resume hook.
+
+set -euo pipefail
+
+OVERLAY_NAME=argon-oneup-lid
+CONFIG_TXT=/boot/firmware/config.txt
+
+sudo rm -vf "/boot/firmware/overlays/${OVERLAY_NAME}.dtbo"
+if [[ -f "$CONFIG_TXT" ]]; then
+    sudo sed -i "/^dtoverlay=${OVERLAY_NAME}\$/d" "$CONFIG_TXT"
+fi
+sudo rm -vf "/etc/systemd/logind.conf.d/${OVERLAY_NAME}.conf"
+sudo rm -vf /usr/lib/systemd/system-sleep/argon-oneup-hdmi-redetect
+echo "Lid switch removed. Reboot for the change to take effect."
+sync
