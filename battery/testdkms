@@ -264,8 +264,8 @@ fi
 section "7. Device Tree Overlay"
 # ─────────────────────────────────────────────────────────────────────────────
 
-dtbo_installed="/boot/firmware/overlays/argon-oneup-battery.dtbo"
-config_txt="/boot/firmware/config.txt"
+dtbo_installed="/boot/overlays/argon-oneup-battery.dtbo"
+config_txt="/boot/config.txt"
 
 if [[ -f "$dtbo_installed" ]]; then
     pass "DT overlay installed: $dtbo_installed"
@@ -280,7 +280,7 @@ if [[ -f "$config_txt" ]]; then
         fail "dtoverlay=argon-oneup-battery missing from $config_txt — run sudo ./setup"
     fi
 else
-    skip "config.txt check" "/boot/firmware/config.txt not found"
+    skip "config.txt check" "/boot/config.txt not found"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────

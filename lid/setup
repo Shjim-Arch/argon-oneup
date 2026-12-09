@@ -19,8 +19,15 @@ cd "$SCRIPT_DIR"
 OVERLAY_NAME=argon-oneup-lid
 OVERLAY_SRC="dts/${OVERLAY_NAME}.dts"
 OVERLAY_DTBO="${OVERLAY_NAME}.dtbo"
-OVERLAY_DIR=/boot/firmware/overlays
-CONFIG_TXT=/boot/firmware/config.txt
+# Raspberry Pi OS keeps firmware files in /boot/firmware; Arch ARM and some
+# other distributions use /boot.  Pick whichever exists.
+if [[ -d /boot/firmware ]]; then
+    BOOT_DIR=/boot/firmware
+else
+    BOOT_DIR=/boot
+fi
+OVERLAY_DIR="${BOOT_DIR}/overlays"
+CONFIG_TXT="${BOOT_DIR}/config.txt"
 LOGIND_DROPIN_SRC="logind.conf.d/${OVERLAY_NAME}.conf"
 LOGIND_DROPIN_DIR=/etc/systemd/logind.conf.d
 SLEEP_HOOK=argon-oneup-hdmi-redetect

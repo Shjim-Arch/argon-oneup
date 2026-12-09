@@ -76,6 +76,14 @@ install_deps() {
             pkg_manager=(apk add)
             packages=(build-base linux-dev dtc)
             ;;
+        arch|archarm)
+            # Arch Linux / Arch Linux ARM. The kernel headers package matching
+            # the running kernel (e.g. linux-rpi-16k-headers) must already be
+            # installed so that /lib/modules/$(uname -r)/build exists; this is
+            # verified by ensure_kernel_headers below.
+            pkg_manager=(pacman -S --needed --noconfirm)
+            packages=(base-devel dkms dtc)
+            ;;
         *)
             echo "ERROR: unsupported OS '${platform}'. Please report:" >&2
             cat /etc/os-release >&2

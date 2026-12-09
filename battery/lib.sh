@@ -6,8 +6,8 @@ ONEUP_MODULE_NAME="oneUpPower"
 ONEUP_MODPROBE_CONF="/etc/modprobe.d/${ONEUP_MODULE_NAME}.conf"
 ONEUP_MODULES_LOAD_CONF="/etc/modules-load.d/${ONEUP_MODULE_NAME}.conf"
 ONEUP_ETC_MODULES="/etc/modules"
-ONEUP_OVERLAY_DIR="/boot/firmware/overlays"
-ONEUP_CONFIG_TXT="/boot/firmware/config.txt"
+ONEUP_OVERLAY_DIR="/boot/overlays"
+ONEUP_CONFIG_TXT="/boot/config.txt"
 
 detect_distro() {
     local id_like=""

@@ -5,9 +5,16 @@
 set -euo pipefail
 
 OVERLAY_NAME=argon-oneup-lid
-CONFIG_TXT=/boot/firmware/config.txt
+# Match lid/setup: /boot/firmware on Raspberry Pi OS, /boot elsewhere.
+if [[ -d /boot/firmware ]]; then
+    BOOT_DIR=/boot/firmware
+else
+    BOOT_DIR=/boot
+fi
+OVERLAY_DIR="${BOOT_DIR}/overlays"
+CONFIG_TXT="${BOOT_DIR}/config.txt"
 
-sudo rm -vf "/boot/firmware/overlays/${OVERLAY_NAME}.dtbo"
+sudo rm -vf "${OVERLAY_DIR}/${OVERLAY_NAME}.dtbo"
 if [[ -f "$CONFIG_TXT" ]]; then
     sudo sed -i "/^dtoverlay=${OVERLAY_NAME}\$/d" "$CONFIG_TXT"
 fi

@@ -72,6 +72,7 @@ Tree. After rebooting the kernel calls `probe()` automatically and `BAT0` and
 | Raspberry Pi OS / Debian | `build-essential`, `dkms`, `device-tree-compiler`, plus the kernel headers metapackage for the running kernel (e.g. `linux-headers-rpi-2712` on Pi 5 / CM5) |
 | Ubuntu | `build-essential`, `linux-headers-<uname -r>`, `dkms`, `device-tree-compiler` |
 | Fedora / RHEL family | `gcc`, `make`, `dkms`, `dtc`, kernel devel matching the running kernel |
+| Arch Linux / Arch ARM | `base-devel`, `dkms`, `dtc`, plus `linux-rpi-16k-headers` (or the headers package matching the running kernel) |
 | Alpine | `build-base`, `linux-dev`, `dtc` |
 
 > [!NOTE]
