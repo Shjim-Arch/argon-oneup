@@ -122,7 +122,7 @@ upgrades.
 ## Install or upgrade
 
 ```bash
-cd /home/shjim/argon-oneup/battery
+cd /path/to/argon-oneup/battery
 sudo ./setup
 ```
 
