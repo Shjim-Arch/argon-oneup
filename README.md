@@ -5,6 +5,22 @@ Hardware support code for the **Argon ONE UP laptop** (based on Raspberry Pi 5).
 > [!NOTE]
 > The broader project is still centered on 64-bit Raspberry Pi OS. The `battery/` installer now handles Debian/Ubuntu-style systems, Arch Linux ARM, Fedora/RHEL-style systems, and Alpine Linux (via AKMS), but the rest of the repository is still documented around Raspberry Pi OS assumptions.
 
+## Upstream and changes
+
+This is a personal fork of
+[JeffCurless/argon-oneup](https://github.com/JeffCurless/argon-oneup).
+All original work and design are by Jeff Curless and contributors.
+
+Changes in this fork:
+
+- Arch Linux ARM support
+- Alpine Linux AKMS support
+- Lid-switch suspend support
+- Alpine `linux-rpi` kernel rebuild documentation
+
+Not affiliated with or endorsed by the original author.
+Licensed under GPL-2.0-only, same as upstream.
+
 ## Components
 
 ### [`battery/`](battery/README.md) — Battery driver
