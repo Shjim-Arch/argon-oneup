@@ -65,7 +65,38 @@ not bring it back, which is easy to mistake for a hung machine.
 xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false
 ```
 
-`setup` prints both hints when it detects `xfce4-power-manager`.
+`setup` prints these hints when it detects `xfce4-power-manager`.
+
+### Invisible screensaver grab after resume (XFCE)
+
+`xfce4-screensaver` starts its saver window about a second after resume,
+because its idle timer counts suspended time as idle. That window can be
+created while the display is still being re-detected, never becomes visible,
+and keeps an active keyboard/pointer grab. The desktop looks completely
+normal, but keys and touchpad clicks do nothing; only restarting the session
+brings input back. Typing "blind" at the hidden lock dialog shows up as
+`pam_unix(xfce4-screensaver:auth)` failures in `/var/log/messages`.
+
+Disable the idle saver and its lock:
+
+```bash
+for p in /saver/enabled /saver/idle-activation/enabled \
+         /lock/enabled /lock/sleep-activation; do
+  xfconf-query -c xfce4-screensaver -p "$p" -n -t bool -s false
+done
+xset s off     # clear the 5 min X idle timeout for the current session
+```
+
+These are xfconf settings (not GSettings), so `xfconf-query` needs the session
+bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. Manual locking
+still works with `xfce4-screensaver-command --lock`.
+
+If input dies after resume, check this first:
+
+```bash
+pgrep -af xfce4-screensaver     # a saver hack or -dialog while the desktop looks normal?
+kill $(pgrep -x xfce4-screensaver)   # input returns without restarting X
+```
 
 ## Files
 
