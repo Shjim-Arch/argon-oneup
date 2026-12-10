@@ -8,6 +8,25 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# This script runs as root and executes code from this checkout.  Refuse a
+# tree owned by some other account: its owner could have changed lib.sh or the
+# files removed below.  A root-owned tree is always fine, and so is one owned
+# by the user who invoked sudo/doas.  Override deliberately with
+# ARGON_ONEUP_FOREIGN_CHECKOUT=1.
+_checkout_uid=$(stat -c %u "$SCRIPT_DIR" 2>/dev/null || echo 0)
+_caller_uid=${SUDO_UID:-}
+if [[ -z "$_caller_uid" && -n "${DOAS_USER:-}" ]]; then
+    _caller_uid=$(id -u "$DOAS_USER" 2>/dev/null || true)
+fi
+if [[ "$_checkout_uid" != 0 ]] &&
+   [[ -z "$_caller_uid" || "$_checkout_uid" != "$_caller_uid" ]] &&
+   [[ "${ARGON_ONEUP_FOREIGN_CHECKOUT:-0}" != 1 ]]; then
+    echo "ERROR: $SCRIPT_DIR is owned by uid $_checkout_uid, not by root or" >&2
+    echo "       the user invoking sudo/doas. Refusing to remove from it." >&2
+    echo "       Set ARGON_ONEUP_FOREIGN_CHECKOUT=1 to override." >&2
+    exit 1
+fi
+
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
@@ -36,7 +55,7 @@ case "$LOGIND_KIND" in
         ;;
     elogind)
         if [[ -f "$LOGIND_CONF" ]]; then
-            tmp=$(mktemp)
+            tmp=$(mktemp /tmp/argon-oneup-logind.XXXXXX)
             strip_elogind_block "$LOGIND_CONF" > "$tmp"
             sudo tee "$LOGIND_CONF" < "$tmp" > /dev/null
             rm -f "$tmp"

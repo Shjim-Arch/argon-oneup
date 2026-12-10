@@ -125,20 +125,40 @@ session_env() {
     tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null
 }
 
+# Single-quote a value for insertion into the generated /bin/sh script.
+# Session environment values are easy to get wrong: HOME or DISPLAY may
+# contain a quote or a space, and must not break (or inject into) the helper.
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 # Write a helper script that sets a session's environment, so the D-Bus
 # clients can run as the session's user.  $1 is the session manager's pid,
 # $2 the file to write.
 session_script() {
     _env=$(session_env "$1")
-    _addr=$(echo "$_env" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n 1)
+    _home=$(printf '%s\n' "$_env" | sed -n 's/^HOME=//p' | head -n 1)
+    _addr=$(printf '%s\n' "$_env" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n 1)
+    _disp=$(printf '%s\n' "$_env" | sed -n 's/^DISPLAY=//p' | head -n 1)
+    _xauth=$(printf '%s\n' "$_env" | sed -n 's/^XAUTHORITY=//p' | head -n 1)
+    _xdg=$(printf '%s\n' "$_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)
     [ -n "$_addr" ] || return 1
     {
-        echo '#!/bin/sh'
-        echo "export HOME='$(echo "$_env" | sed -n 's/^HOME=//p' | head -n 1)'"
-        echo "export DBUS_SESSION_BUS_ADDRESS='$_addr'"
-        echo "export DISPLAY='$(echo "$_env" | sed -n 's/^DISPLAY=//p' | head -n 1)'"
-        echo "export XAUTHORITY='$(echo "$_env" | sed -n 's/^XAUTHORITY=//p' | head -n 1)'"
-        echo "export XDG_RUNTIME_DIR='$(echo "$_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)'"
+        printf '#!/bin/sh\n'
+        printf 'export HOME=%s\n' "$(sh_quote "$_home")"
+        printf 'export DBUS_SESSION_BUS_ADDRESS=%s\n' "$(sh_quote "$_addr")"
+        printf 'export DISPLAY=%s\n' "$(sh_quote "$_disp")"
+        printf 'export XAUTHORITY=%s\n' "$(sh_quote "$_xauth")"
+        printf 'export XDG_RUNTIME_DIR=%s\n' "$(sh_quote "$_xdg")"
+        # A wedged bus must not turn one lock attempt into a suspend hang.
+        # timeout(1) is in coreutils and busybox; without it, keep the old
+        # unbounded call rather than fail the lock outright.
+        printf '%s\n' \
+            'if command -v timeout >/dev/null 2>&1; then' \
+            '    dbus_send() { timeout 5 dbus-send "$@"; }' \
+            'else' \
+            '    dbus_send() { dbus-send "$@"; }' \
+            'fi'
     } > "$2"
 }
 
@@ -182,9 +202,7 @@ run_as_user() {   # run_as_user USER SCRIPT
 # compositor has finished with the re-detected panel; a lock that loses its
 # box by then is reported as a failure so the caller can retry.
 append_dialog_loop() {   # append_dialog_loop FILE [settle]
-    cat >> "$1" <<EOF
-VISPROBE='$VISPROBE'
-EOF
+    printf 'VISPROBE=%s\n' "$(sh_quote "$VISPROBE")" >> "$1"
     cat >> "$1" <<'EOF'
 # The saver's windows are not in the EWMH client lists while locked, so ask
 # the window tree instead: a mapped, panel-sized window of the dialog class.
@@ -198,7 +216,7 @@ dialog_visible() {
 }
 
 poke() {
-    dbus-send --session --print-reply \
+    dbus_send --session --print-reply \
         --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
         org.xfce.ScreenSaver.SimulateUserActivity >/dev/null 2>&1
 }
@@ -253,10 +271,10 @@ EOF
     cat >> "$_script" <<'EOF'
 # Start the screensaver if D-Bus activation is needed: without a running
 # daemon a lock request is dropped silently.
-dbus-send --session --print-reply \
+dbus_send --session --print-reply \
     --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
     org.xfce.ScreenSaver.GetActive >/dev/null 2>&1
-dbus-send --session --print-reply \
+dbus_send --session --print-reply \
     --dest=org.xfce.SessionManager /org/xfce/SessionManager \
     org.xfce.Session.Manager.Lock >/dev/null 2>&1 || exit 2
 sleep 1
@@ -373,10 +391,12 @@ case "$1" in
         ;;
     post)
         if is_systemd && command -v systemd-run >/dev/null 2>&1; then
-            # Pass "run" so the transient unit executes the probe loop.
+            # Pass "run" so the transient unit executes the probe loop.  The
+            # default 90 s start timeout would kill it while the lid is still
+            # closed (wait_panel waits up to 120 s); the hook bounds itself.
             systemd-run --no-block --quiet --collect \
                 --unit=argon-oneup-hdmi-redetect -p Type=oneshot \
-                "$0" run
+                -p TimeoutStartSec=600 "$0" run
         else
             # elogind / OpenRC: no systemd-run.  Detach so resume is not
             # delayed by the probe loop.

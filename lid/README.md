@@ -25,6 +25,11 @@ sudo reboot
 sudo ./remove              # undo; reboot afterwards
 ```
 
+`setup` and `remove` run as root from this checkout, so they refuse a tree
+owned by an account other than root or the user who invoked `sudo`/`doas`
+(a third party could have changed the scripts). Override deliberately with
+`ARGON_ONEUP_FOREIGN_CHECKOUT=1`.
+
 If the vendor `argononeupd` service is installed, disable it. It claims GPIO27
 and blocks the overlay.
 
@@ -189,13 +194,16 @@ entry looks broken). It is started at login by the Xfce autostart; to start it
 in the current session open the screensaver once or run `xfce4-screensaver`
 inside the session.
 
-Two implementation details matter if you script locking yourself:
+Three implementation details matter if you script locking yourself:
 
 - The hook runs as root, and root cannot open a connection to this session
   bus (dbus rejects it during authentication). It runs `dbus-send` as the
-  session user with `su` instead.
+  session user instead: with `su` on elogind, and with `setpriv` on systemd
+  (so the helper stays in the pre-lock unit's cgroup).
 - `dbus-send` needs `--print-reply` here. Without it the message is sent on a
   connection that closes immediately and the daemon never receives it.
+- The D-Bus calls are bounded with `timeout 5` when `timeout(1)` is available,
+  so a wedged bus fails the lock attempt instead of delaying suspend.
 
 Do not use `dm-tool lock` as the locker on this LightDM build: it fails with
 `Failed to lock seat`.
