@@ -4,27 +4,46 @@
 # (installed to /usr/lib/systemd/system-sleep/ on systemd systems, or
 # /etc/elogind/system-sleep/ on elogind systems).
 #
-# When the lid is closed the internal panel powers down and drops HDMI
-# hot-plug detect (HPD), so the connector goes "disconnected".  If the lid is
-# opened while the system is suspended, the reconnect happens during sleep
-# and vc4 never sees it: after resume the connector stays "disconnected", the
-# compositor falls back to a headless output and the screen stays dark even
-# though the system is running.
+# Locking
+# -------
+# On suspend the XFCE session is locked before the panel powers down.  The
+# session manager's Lock method runs the configured LockCommand (normally
+# "xfce4-screensaver-command --lock").  xfce4-screensaver's own
+# lock-on-sleep is broken on this device: it can keep the input grab while
+# the password dialog is gone, leaving a black or normal-looking but
+# unusable session.
 #
-# On resume, probe every HDMI port once, then keep probing the panel
-# (HDMI-A-2) once a second until it reports "connected" (up to 15 s).  The probe runs in a
-# separate transient unit so it does not delay the end of resume.
+# The hook runs as root, and root cannot talk to the desktop's session bus
+# here (dbus rejects the connection during authentication), so the D-Bus
+# calls are made as the session's own user with su(1).
+#
+# When the lid closes, the internal panel disconnects and drops HDMI
+# hot-plug detect (HPD).  If the lid is opened while the system is
+# suspended, the reconnect happens during sleep and vc4 never sees it: after
+# resume the connector stays "disconnected", the compositor falls back to a
+# headless output and the screen stays dark even though the system is
+# running.
+#
+# The screensaver's windows are built for the monitor layout at lock time,
+# so the ones made before the lid closed are stale after resume: the
+# password dialog is lost while the saver window keeps keys and clicks
+# grabbed.  On resume the panel is probed and the screensaver is restarted
+# once X reports the panel again, then the session is locked and the
+# password dialog opened, which is the state that unlocks normally.
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 PANEL=HDMI-A-2      # the internal panel's connector
+XNAME=HDMI-2        # the same connector as X (xrandr) names it
 TRIES=15            # one probe per second
+
+log() { logger -t argon-oneup "$*" 2>/dev/null || true; }
 
 probe() {   # probe connector $1 if not connected; succeed if connected
     [ -e "$1/status" ] || return 1
     [ "$(cat "$1/status")" = connected ] && return 0
     echo detect > "$1/status" 2>/dev/null
     if [ "$(cat "$1/status")" = connected ]; then
-        echo "${1##*/}: re-detected after resume"
+        log "${1##*/}: re-detected after resume"
         return 0
     fi
     return 1
@@ -47,10 +66,177 @@ redetect() {
         i=$((i + 1))
         sleep 1
     done
-    echo "$PANEL: still disconnected after ${TRIES} s (lid closed?)"
+    log "$PANEL: still disconnected after ${TRIES} s (lid closed?)"
+    return 1
+}
+
+# Keep waiting for the panel after the quick probe gave up: the lid may still
+# be closed.  The lock is only rebuilt once the panel is back.
+wait_panel() {
+    i=0
+    while [ "$i" -lt 120 ]; do
+        for c in /sys/class/drm/card*-"$PANEL"; do
+            probe "$c" && return 0
+        done
+        i=$((i + 1))
+        sleep 1
+    done
+    log "$PANEL: still disconnected after $((TRIES + i)) s"
+    return 1
+}
+
+# Print VAR=VALUE for a process' environment.  $1 is its pid.
+session_env() {
+    tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null
+}
+
+# Write a helper script that sets a session's environment, so the D-Bus
+# clients can run as the session's user.  $1 is the session manager's pid,
+# $2 the file to write.
+session_script() {
+    _env=$(session_env "$1")
+    _addr=$(echo "$_env" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -n 1)
+    [ -n "$_addr" ] || return 1
+    {
+        echo '#!/bin/sh'
+        echo "export HOME='$(echo "$_env" | sed -n 's/^HOME=//p' | head -n 1)'"
+        echo "export DBUS_SESSION_BUS_ADDRESS='$_addr'"
+        echo "export DISPLAY='$(echo "$_env" | sed -n 's/^DISPLAY=//p' | head -n 1)'"
+        echo "export XAUTHORITY='$(echo "$_env" | sed -n 's/^XAUTHORITY=//p' | head -n 1)'"
+        echo "export XDG_RUNTIME_DIR='$(echo "$_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)'"
+    } > "$2"
+}
+
+# Append the "make the password dialog appear" loop to a helper script.
+# dbus-send needs --print-reply here: without it the message is sent on a
+# connection that closes immediately and the daemon never sees it.
+append_dialog_loop() {
+    cat >> "$1" <<'EOF'
+i=0
+while [ "$i" -lt 12 ]; do
+    dbus-send --session --print-reply \
+        --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
+        org.xfce.ScreenSaver.SimulateUserActivity >/dev/null 2>&1
+    pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1 && exit 0
+    sleep 0.3
+    i=$((i + 1))
+done
+exit 1
+EOF
+}
+
+# Lock one session.  Returns 0 = locked with the dialog up, 1 = locked
+# without it, 2 = the lock request failed.
+# With "resume" as third argument, wait until X reports the panel first: the
+# screensaver must build its windows for the real monitor layout, and it
+# must not be started before the compositor sees the re-detected panel.
+lock_one() {    # lock_one USER PID [resume]
+    _script=$(mktemp /run/argon-oneup-lock.XXXXXX) || return 2
+    session_script "$2" "$_script" || { rm -f "$_script"; return 2; }
+    if [ "$3" = resume ]; then
+        cat >> "$_script" <<EOF
+i=0
+while [ "\$i" -lt 40 ]; do
+    xrandr --query 2>/dev/null | grep -q '^$XNAME connected' && break
+    sleep 0.5
+    i=\$((i + 1))
+done
+sleep 1
+EOF
+    fi
+    cat >> "$_script" <<'EOF'
+# Start the screensaver if D-Bus activation is needed: without a running
+# daemon a lock request is dropped silently.
+dbus-send --session --print-reply \
+    --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
+    org.xfce.ScreenSaver.GetActive >/dev/null 2>&1
+dbus-send --session --print-reply \
+    --dest=org.xfce.SessionManager /org/xfce/SessionManager \
+    org.xfce.Session.Manager.Lock >/dev/null 2>&1 || exit 2
+sleep 1
+EOF
+    append_dialog_loop "$_script"
+    chmod 0755 "$_script"
+    su -s /bin/sh "$1" -c "exec /bin/sh '$_script'"
+    _rc=$?
+    rm -f "$_script"
+    return "$_rc"
+}
+
+# Rebuild the lock after resume on a fresh daemon.  Returns 0 if at least one
+# session was handled.
+relock_session() {
+    found=0
+    for sid in $(loginctl list-sessions --no-legend 2>/dev/null |
+                 awk '{print $1}'); do
+        [ "$(loginctl show-session "$sid" -p Active --value 2>/dev/null)" = yes ] || continue
+        case "$(loginctl show-session "$sid" -p Type --value 2>/dev/null)" in
+            x11|wayland) ;;
+            *) continue ;;
+        esac
+        uid=$(loginctl show-session "$sid" -p User --value 2>/dev/null)
+        user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+        [ -n "$uid" ] && [ -n "$user" ] || continue
+        for pid in $(pgrep -u "$uid" -x xfce4-session 2>/dev/null); do
+            found=$((found + 1))
+            attempt=1
+            while [ "$attempt" -le 3 ]; do
+                for p in $(pgrep -u "$uid" -f '^/usr/bin/xfce4-screensaver'); do
+                    kill "$p" 2>/dev/null
+                done
+                sleep 1
+                lock_one "$user" "$pid" resume
+                if [ $? -ne 0 ]; then
+                    log "session $sid: lock after resume failed (attempt $attempt)"
+                    attempt=$((attempt + 1))
+                    continue
+                fi
+                # The dialog can be torn down again while the compositor is
+                # still picking up the re-detected panel; only a lock whose
+                # dialog is still there a moment later is good.
+                sleep 5
+                if pgrep -u "$uid" -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1; then
+                    log "session $sid: locked after resume (attempt $attempt)"
+                    break
+                fi
+                log "session $sid: lock dialog lost, retrying"
+                attempt=$((attempt + 1))
+            done
+        done
+    done
+    [ "$found" -gt 0 ]
+}
+
+lock_session() {
+    # Lock every active graphical XFCE session.
+    locked=0
+    for sid in $(loginctl list-sessions --no-legend 2>/dev/null |
+                 awk '{print $1}'); do
+        [ "$(loginctl show-session "$sid" -p Active --value 2>/dev/null)" = yes ] || continue
+        case "$(loginctl show-session "$sid" -p Type --value 2>/dev/null)" in
+            x11|wayland) ;;
+            *) continue ;;
+        esac
+        uid=$(loginctl show-session "$sid" -p User --value 2>/dev/null)
+        user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+        [ -n "$uid" ] && [ -n "$user" ] || continue
+        for pid in $(pgrep -u "$uid" -x xfce4-session 2>/dev/null); do
+            lock_one "$user" "$pid"
+            case $? in
+                0) log "session $sid: locked before suspend" ;;
+                1) log "session $sid: locked, password dialog not up" ;;
+                *) log "session $sid: lock request failed"; continue ;;
+            esac
+            locked=$((locked + 1))
+        done
+    done
+    [ "$locked" -gt 0 ]
 }
 
 case "$1" in
+    pre)
+        lock_session || log "no active XFCE session to lock"
+        ;;
     post)
         if command -v systemd-run >/dev/null 2>&1; then
             # Pass "run" so the transient unit executes the probe loop.
@@ -68,7 +254,8 @@ case "$1" in
         fi
         ;;
     run)
-        redetect
+        redetect || wait_panel
+        relock_session || log "no active XFCE session to lock after resume"
         ;;
 esac
 exit 0
