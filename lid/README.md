@@ -88,8 +88,10 @@ xset s off     # clear the 5 min X idle timeout for the current session
 ```
 
 These are xfconf settings (not GSettings), so `xfconf-query` needs the session
-bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. Manual locking
-still works with `xfce4-screensaver-command --lock`.
+bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. This also
+disables manual locking (`xfce4-screensaver-command --lock` becomes a no-op);
+set `/lock/enabled` back to `true` if you want locking back, accepting that
+the same invisibility problem can affect the lock dialog.
 
 If input dies after resume, check this first:
 
