@@ -31,13 +31,15 @@ and blocks the overlay.
 `setup` detects the boot layout and the logind implementation:
 
 - Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
-- systemd: drop-in in `/etc/systemd/logind.conf.d/`, resume hook in
+- systemd: drop-in in `/etc/systemd/logind.conf.d/`, sleep hook in
   `/usr/lib/systemd/system-sleep/`
-- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, resume
-  hook in `/etc/elogind/system-sleep/`
+- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, sleep hook
+  in `/etc/elogind/system-sleep/`
 
-The resume hook uses `systemd-run` when available and otherwise detaches the
-probe loop with `setsid`.
+The sleep hook locks the desktop session before suspend, and on resume probes
+the panel and rebuilds the lock (see [Screen locking](#screen-locking-xfce)).
+It uses `systemd-run` when available and otherwise detaches the probe loop with
+`setsid`.
 
 ### Desktops that grab the lid switch (XFCE, elogind)
 

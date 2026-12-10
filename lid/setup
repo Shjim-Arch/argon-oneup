@@ -163,7 +163,7 @@ banner "Installing lid-close policy"
 install_logind_policy
 
 if [[ "$LOGIND_KIND" != "none" ]]; then
-    banner "Installing resume hook (re-detects the panel after resume)"
+    banner "Installing sleep hook (locks the session, re-detects the panel on resume)"
     sudo install -D -m 0755 "system-sleep/${SLEEP_HOOK}" \
         "$SLEEP_HOOK_DIR/${SLEEP_HOOK}"
     echo "Installed $SLEEP_HOOK_DIR/${SLEEP_HOOK}"
@@ -171,4 +171,5 @@ fi
 
 banner "Done"
 echo "Reboot to activate the lid switch."
-echo "Afterwards, closing the lid suspends; press the power button to wake."
+echo "Afterwards, closing the lid suspends and locks the session; press the"
+echo "power button to wake, move the touchpad to show the password box, and unlock."
