@@ -102,17 +102,22 @@ if command -v xfce4-power-manager >/dev/null 2>&1; then
     echo "         machine until the output is re-enabled by hand."
 fi
 if command -v xfce4-screensaver >/dev/null 2>&1; then
-    echo "Warning: xfce4-screensaver is installed. After resume it can start"
-    echo "         its saver/lock window before the display is ready; the"
-    echo "         window stays invisible but keeps the keyboard and pointer"
-    echo "         grabbed, so the desktop looks normal yet ignores input"
-    echo "         until X is restarted. Disable the idle saver and its lock:"
+    echo "Warning: xfce4-screensaver is installed. After resume it starts its"
+    echo "         saver/lock window (suspend time counts as idle). The window"
+    echo "         grabs keyboard and pointer but is not repainted until the"
+    echo "         pointer moves, so the desktop looks normal yet ignores"
+    echo "         input. Disable the idle saver and lock-on-sleep:"
     echo
     echo "           for p in /saver/enabled /saver/idle-activation/enabled \\"
-    echo "                    /lock/enabled /lock/sleep-activation; do"
+    echo "                    /lock/sleep-activation; do"
     echo "             xfconf-query -c xfce4-screensaver -p \"\$p\" \\"
     echo "               -n -t bool -s false"
     echo "           done"
+    echo
+    echo "         Keep Ctrl+Alt+L working:"
+    echo
+    echo "           xfconf-query -c xfce4-session -p /general/LockCommand \\"
+    echo "             -n -t string -s 'xfce4-screensaver-command --lock'"
 fi
 
 if ! command -v dtc >/dev/null 2>&1; then

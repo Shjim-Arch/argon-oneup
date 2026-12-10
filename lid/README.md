@@ -70,34 +70,45 @@ xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s fals
 ### Invisible screensaver grab after resume (XFCE)
 
 `xfce4-screensaver` starts its saver window about a second after resume,
-because its idle timer counts suspended time as idle. That window can be
-created while the display is still being re-detected, never becomes visible,
-and keeps an active keyboard/pointer grab. The desktop looks completely
-normal, but keys and touchpad clicks do nothing; only restarting the session
-brings input back. Typing "blind" at the hidden lock dialog shows up as
+because its idle timer counts suspended time as idle. That window (or the
+lock dialog it spawns) grabs the keyboard and pointer, but it is not always
+repainted: the screen keeps showing the old contents, so the desktop looks
+normal while keys and touchpad clicks do nothing. Locking also works, so
+typing blind at the hidden dialog shows up as
 `pam_unix(xfce4-screensaver:auth)` failures in `/var/log/messages`.
 
-Disable the idle saver and its lock:
+The window does get repainted as soon as the pointer moves, which is the
+quickest way to tell this apart from a hung machine: move the touchpad and
+the password box appears.
+
+Disable the idle saver and lock-on-sleep, keep manual locking:
 
 ```bash
 for p in /saver/enabled /saver/idle-activation/enabled \
-         /lock/enabled /lock/sleep-activation; do
+         /lock/sleep-activation; do
   xfconf-query -c xfce4-screensaver -p "$p" -n -t bool -s false
 done
+xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true
+xfconf-query -c xfce4-session -p /general/LockCommand \
+  -n -t string -s 'xfce4-screensaver-command --lock'
 xset s off     # clear the 5 min X idle timeout for the current session
 ```
 
 These are xfconf settings (not GSettings), so `xfconf-query` needs the session
-bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. This also
-disables manual locking (`xfce4-screensaver-command --lock` becomes a no-op);
-set `/lock/enabled` back to `true` if you want locking back, accepting that
-the same invisibility problem can affect the lock dialog.
+bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. With this,
+`Ctrl+Alt+L` (and anything else that asks the session manager to lock) runs
+`xfce4-screensaver-command --lock`; nothing locks on its own at resume. The
+lock window can still need a pointer move to be repainted, so after locking
+move the touchpad before typing.
+
+Do not use `dm-tool lock` as the locker on this LightDM build: it fails with
+`Failed to lock seat`.
 
 If input dies after resume, check this first:
 
 ```bash
-pgrep -af xfce4-screensaver     # a saver hack or -dialog while the desktop looks normal?
-kill $(pgrep -x xfce4-screensaver)   # input returns without restarting X
+pgrep -af xfce4-screensaver     # saver/dialog while the desktop looks normal?
+pkill -f '[x]fce4-screensaver'  # input returns without restarting X
 ```
 
 ## Files
