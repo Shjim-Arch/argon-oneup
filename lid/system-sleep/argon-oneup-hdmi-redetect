@@ -130,6 +130,12 @@ session_script() {
 # nowhere, and typing the password still authenticates because the daemon
 # feeds keystrokes to that hidden dialog.  Check the window, not the process.
 #
+# The dialog is unmapped until the saver processes user activity, and the
+# account manager does not synthesise any: a poke sent before the dialog
+# exists is wasted, and the box then stays hidden until the user touches the
+# touchpad.  So keep poking *while* looking for the window, not just while
+# waiting for the process to start.
+#
 # With "settle" as second argument, look again a few seconds later, after the
 # compositor has finished with the re-detected panel; a lock that loses its
 # box by then is reported as a failure so the caller can retry.
@@ -138,16 +144,6 @@ append_dialog_loop() {   # append_dialog_loop FILE [settle]
 VISPROBE='$VISPROBE'
 EOF
     cat >> "$1" <<'EOF'
-i=0
-while [ "$i" -lt 12 ]; do
-    pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1 && break
-    dbus-send --session --print-reply \
-        --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
-        org.xfce.ScreenSaver.SimulateUserActivity >/dev/null 2>&1
-    sleep 0.3
-    i=$((i + 1))
-done
-
 # The saver's windows are not in the EWMH client lists while locked, so ask
 # the window tree instead: a mapped, panel-sized window of the dialog class.
 # Without python3, fall back to the process check.
@@ -159,9 +155,16 @@ dialog_visible() {
     pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1
 }
 
+poke() {
+    dbus-send --session --print-reply \
+        --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
+        org.xfce.ScreenSaver.SimulateUserActivity >/dev/null 2>&1
+}
+
 i=0
-while [ "$i" -lt 20 ]; do
+while [ "$i" -lt 40 ]; do
     dialog_visible && break
+    poke
     sleep 0.5
     i=$((i + 1))
 done
