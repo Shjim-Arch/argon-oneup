@@ -67,21 +67,45 @@ xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s fals
 
 `setup` prints these hints when it detects `xfce4-power-manager`.
 
-### Invisible screensaver grab after resume (XFCE)
+### Screen locking and suspend (XFCE)
 
-`xfce4-screensaver` starts its saver window about a second after resume,
-because its idle timer counts suspended time as idle. That window (or the
-lock dialog it spawns) grabs the keyboard and pointer, but it is not always
-repainted: the screen keeps showing the old contents, so the desktop looks
-normal while keys and touchpad clicks do nothing. Locking also works, so
-typing blind at the hidden dialog shows up as
-`pam_unix(xfce4-screensaver:auth)` failures in `/var/log/messages`.
+Manual locking works: the panel's power menu → **Lock Screen**, or `Ctrl+Alt+L`,
+asks `xfce4-session` to run its `LockCommand`, so point that at the
+screensaver:
 
-The window does get repainted as soon as the pointer moves, which is the
-quickest way to tell this apart from a hung machine: move the touchpad and
-the password box appears.
+```bash
+xfconf-query -c xfce4-session -p /general/LockCommand \
+  -n -t string -s 'xfce4-screensaver-command --lock'
+```
 
-Disable the idle saver and lock-on-sleep, keep manual locking:
+The lock window can be black (or still show the old desktop) until there is
+input, so move the touchpad or press a key to bring up the password box. The
+same is true after resume.
+
+Do **not** enable "Lock Screen with System Sleep"
+(`/lock/sleep-activation`). On this device `xfce4-screensaver` keeps its input
+grab across resume but loses the password dialog: the screen stays black or
+shows the desktop, the cursor may still move, but keys and clicks go nowhere
+and there is no box to type into. Recover with:
+
+```bash
+DISPLAY=:0 xfce4-screensaver-command --deactivate
+```
+
+or, if that does not help, kill the daemon:
+
+```bash
+pkill -f '[x]fce4-screensaver'
+```
+
+A long resume can leave the screensaver unable to start its dialog at all;
+restarting the graphical session (`rc-service lightdm restart`) restores it.
+If the daemon is not running, lock requests silently do nothing (the panel
+entry looks broken). It is started at login by the Xfce autostart; to start it
+in the current session open the screensaver once or run `xfce4-screensaver`
+inside the session.
+
+Keep the idle saver and lock-on-sleep disabled, and keep manual locking:
 
 ```bash
 for p in /saver/enabled /saver/idle-activation/enabled \
@@ -89,17 +113,27 @@ for p in /saver/enabled /saver/idle-activation/enabled \
   xfconf-query -c xfce4-screensaver -p "$p" -n -t bool -s false
 done
 xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true
-xfconf-query -c xfce4-session -p /general/LockCommand \
-  -n -t string -s 'xfce4-screensaver-command --lock'
 xset s off     # clear the 5 min X idle timeout for the current session
 ```
 
 These are xfconf settings (not GSettings), so `xfconf-query` needs the session
-bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`. With this,
-`Ctrl+Alt+L` (and anything else that asks the session manager to lock) runs
-`xfce4-screensaver-command --lock`; nothing locks on its own at resume. The
-lock window can still need a pointer move to be repainted, so after locking
-move the touchpad before typing.
+bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`.
+
+`xfce4-screensaver` counts suspended time as idle. With the idle saver
+enabled it starts its saver window about a second after resume, grabs the
+keyboard and pointer, and can leave the desktop visible and unresponsive;
+typing "blind" at the hidden dialog shows up as
+`pam_unix(xfce4-screensaver:auth)` failures in `/var/log/messages`.
+
+Workflow that works:
+
+1. Lock first: panel → Lock Screen, or `Ctrl+Alt+L`.
+2. Nudge the pointer until the password box is visible, then close the lid.
+3. Wake with the **power button** — opening the lid alone may not wake it.
+4. Move the touchpad to show the password box and unlock.
+
+The lock survives suspend, and the keyboard and touchpad work after
+unlocking.
 
 Do not use `dm-tool lock` as the locker on this LightDM build: it fails with
 `Failed to lock seat`.
