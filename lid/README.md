@@ -101,10 +101,11 @@ The sleep hook then does the rest, so closing the lid is enough:
    touchpad, and the desktop flickered as each retry restarted the daemon. A
    lock whose box is not visible is rebuilt, up to three attempts.
 
-To use the machine: wake with the **power button**, move the touchpad until the
-password box is visible, and unlock. The lock window is not always painted
-until there is input, so the screen can look black or show the desktop for a
-moment; that is normal.
+To use the machine: wake with the **power button** and unlock. The hook keeps
+poking the saver while it looks for the password box, so the box normally
+appears on its own; if the screen still looks black or shows the desktop, move
+the touchpad once. The lock window is not always painted until there is input,
+so that first moment is normal.
 
 Restarting the screensaver on resume is not cosmetic. Closing the lid
 disconnects the internal panel, and `xfce4-screensaver` builds its windows for

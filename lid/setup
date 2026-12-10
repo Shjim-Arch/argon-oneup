@@ -121,7 +121,7 @@ if command -v xfce4-screensaver >/dev/null 2>&1; then
     echo "             -n -t bool -s true"
     echo
     echo "         Then close the lid without locking first. Wake with the power"
-    echo "         button and move the touchpad to show the password box."
+    echo "         button; the sleep hook presents the password box."
     echo
     echo "         Recovery if input dies: xfce4-screensaver-command --deactivate"
     echo
@@ -183,4 +183,4 @@ fi
 banner "Done"
 echo "Reboot to activate the lid switch."
 echo "Afterwards, closing the lid suspends and locks the session; press the"
-echo "power button to wake, move the touchpad to show the password box, and unlock."
+echo "power button to wake and unlock."
