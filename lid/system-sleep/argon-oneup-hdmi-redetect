@@ -30,11 +30,22 @@
 # grabbed.  On resume the panel is probed and the screensaver is restarted
 # once X reports the panel again, then the session is locked and the
 # password dialog opened, which is the state that unlocks normally.
+#
+# The restart is what fixes the invisible-box symptom: a daemon that keeps
+# running keeps its stale windows, so the box never appears even though the
+# lock grabs input and the password still authenticates.  After locking, the
+# box is looked for in the window tree (x-dialog-visible.py) and the lock is
+# rebuilt if it is not really on screen.
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 PANEL=HDMI-A-2      # the internal panel's connector
 XNAME=HDMI-2        # the same connector as X (xrandr) names it
 TRIES=15            # one probe per second
+
+# Optional window probe used to check that the password box is really on
+# screen instead of merely running (see append_dialog_loop).
+VISPROBE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/x-dialog-visible.py
+[ -f "$VISPROBE" ] || VISPROBE=
 
 log() { logger -t argon-oneup "$*" 2>/dev/null || true; }
 
@@ -107,25 +118,65 @@ session_script() {
     } > "$2"
 }
 
-# Append the "make the password dialog appear" loop to a helper script.
-# dbus-send needs --print-reply here: without it the message is sent on a
-# connection that closes immediately and the daemon never sees it.
-append_dialog_loop() {
+# Append the "make the password dialog appear, and make sure it is really on
+# screen" loop to a helper script.  dbus-send needs --print-reply here:
+# without it the message is sent on a connection that closes immediately and
+# the daemon never sees it.
+#
+# A running dialog process is not proof that you can see the box.  When the
+# daemon has built its windows for a stale monitor layout (the case right
+# after resume) the dialog stays unmapped at 10x10 while the saver window
+# keeps the input grab: the desktop looks unlocked, keys and clicks go
+# nowhere, and typing the password still authenticates because the daemon
+# feeds keystrokes to that hidden dialog.  Check the window, not the process.
+#
+# With "settle" as second argument, look again a few seconds later, after the
+# compositor has finished with the re-detected panel; a lock that loses its
+# box by then is reported as a failure so the caller can retry.
+append_dialog_loop() {   # append_dialog_loop FILE [settle]
+    cat >> "$1" <<EOF
+VISPROBE='$VISPROBE'
+EOF
     cat >> "$1" <<'EOF'
 i=0
 while [ "$i" -lt 12 ]; do
+    pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1 && break
     dbus-send --session --print-reply \
         --dest=org.xfce.ScreenSaver /org/xfce/ScreenSaver \
         org.xfce.ScreenSaver.SimulateUserActivity >/dev/null 2>&1
-    pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1 && exit 0
     sleep 0.3
     i=$((i + 1))
 done
-exit 1
-EOF
+
+# The saver's windows are not in the EWMH client lists while locked, so ask
+# the window tree instead: a mapped, panel-sized window of the dialog class.
+# Without python3, fall back to the process check.
+dialog_visible() {
+    if [ -n "$VISPROBE" ] && command -v python3 >/dev/null 2>&1; then
+        python3 "$VISPROBE" >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    pgrep -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1
 }
 
-# Lock one session.  Returns 0 = locked with the dialog up, 1 = locked
+i=0
+while [ "$i" -lt 20 ]; do
+    dialog_visible && break
+    sleep 0.5
+    i=$((i + 1))
+done
+dialog_visible || exit 1
+EOF
+    if [ "$2" = settle ]; then
+        cat >> "$1" <<'EOF'
+sleep 5
+dialog_visible || exit 1
+EOF
+    fi
+    echo 'exit 0' >> "$1"
+}
+
+# Lock one session.  Returns 0 = locked with the dialog on screen, 1 = locked
 # without it, 2 = the lock request failed.
 # With "resume" as third argument, wait until X reports the panel first: the
 # screensaver must build its windows for the real monitor layout, and it
@@ -141,7 +192,17 @@ while [ "\$i" -lt 40 ]; do
     sleep 0.5
     i=\$((i + 1))
 done
-sleep 1
+# Then wait until X's output list stops changing: the screensaver must see
+# the final monitor layout, not one that is still settling.
+prev=
+i=0
+while [ "\$i" -lt 20 ]; do
+    cur=\$(xrandr --query 2>/dev/null)
+    [ "\$cur" = "\$prev" ] && break
+    prev=\$cur
+    sleep 1
+    i=\$((i + 1))
+done
 EOF
     fi
     cat >> "$_script" <<'EOF'
@@ -155,7 +216,11 @@ dbus-send --session --print-reply \
     org.xfce.Session.Manager.Lock >/dev/null 2>&1 || exit 2
 sleep 1
 EOF
-    append_dialog_loop "$_script"
+    if [ "$3" = resume ]; then
+        append_dialog_loop "$_script" settle
+    else
+        append_dialog_loop "$_script"
+    fi
     chmod 0755 "$_script"
     su -s /bin/sh "$1" -c "exec /bin/sh '$_script'"
     _rc=$?
@@ -181,25 +246,34 @@ relock_session() {
             found=$((found + 1))
             attempt=1
             while [ "$attempt" -le 3 ]; do
-                for p in $(pgrep -u "$uid" -f '^/usr/bin/xfce4-screensaver'); do
+                # The daemon's argv[0] is plain "xfce4-screensaver", not
+                # /usr/bin/xfce4-screensaver, so match both spellings.  'comm'
+                # is truncated to 15 characters, hence pgrep -f, not pgrep -x.
+                saver_re='^(/usr/bin/)?xfce4[-]screensaver$'
+                for p in $(pgrep -u "$uid" -f "$saver_re"); do
                     kill "$p" 2>/dev/null
                 done
+                # Wait for it to be gone before locking: while the dying
+                # daemon still owns org.xfce.ScreenSaver the lock request is
+                # delivered to it and silently lost.
+                i=0
+                while [ "$i" -lt 25 ] &&
+                      pgrep -u "$uid" -f "$saver_re" >/dev/null 2>&1; do
+                    sleep 0.2
+                    i=$((i + 1))
+                done
+                for p in $(pgrep -u "$uid" -f "$saver_re"); do
+                    kill -9 "$p" 2>/dev/null
+                done
                 sleep 1
-                lock_one "$user" "$pid" resume
-                if [ $? -ne 0 ]; then
-                    log "session $sid: lock after resume failed (attempt $attempt)"
-                    attempt=$((attempt + 1))
-                    continue
-                fi
-                # The dialog can be torn down again while the compositor is
-                # still picking up the re-detected panel; only a lock whose
-                # dialog is still there a moment later is good.
-                sleep 5
-                if pgrep -u "$uid" -f '^/usr/libexec/xfce4-screensaver-dialog' >/dev/null 2>&1; then
+                # lock_one waits for a settled X, locks, and checks that the
+                # password dialog is really on screen (and still there five
+                # seconds later), so a stale-geometry lock is retried here.
+                if lock_one "$user" "$pid" resume; then
                     log "session $sid: locked after resume (attempt $attempt)"
                     break
                 fi
-                log "session $sid: lock dialog lost, retrying"
+                log "session $sid: no visible lock box after resume (attempt $attempt)"
                 attempt=$((attempt + 1))
             done
         done
@@ -224,7 +298,7 @@ lock_session() {
             lock_one "$user" "$pid"
             case $? in
                 0) log "session $sid: locked before suspend" ;;
-                1) log "session $sid: locked, password dialog not up" ;;
+                1) log "session $sid: locked, password box not visible" ;;
                 *) log "session $sid: lock request failed"; continue ;;
             esac
             locked=$((locked + 1))

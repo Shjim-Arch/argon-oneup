@@ -86,8 +86,11 @@ The sleep hook then does the rest, so closing the lid is enough:
    `LockCommand`) and opens the password dialog.
 2. After resuming it waits for the internal panel to come back in X, restarts
    `xfce4-screensaver`, locks again, and opens the dialog.
-3. It checks that the dialog is still alive five seconds later and retries
-   up to three times if the compositor tore it down.
+3. It checks that the password box is really on screen, and looks again five
+   seconds later. A running `xfce4-screensaver-dialog` process is not enough:
+   the window can stay unmapped at 10x10. The check walks the window tree
+   (`x-dialog-visible.py`, needs `python3`). A lock whose box is not visible is
+   rebuilt, up to three attempts.
 
 To use the machine: wake with the **power button**, move the touchpad until the
 password box is visible, and unlock. The lock window is not always painted
@@ -101,6 +104,13 @@ geometry: the password dialog is gone, but the saver window still holds the
 keyboard and pointer grab, so the desktop looks unlocked (or black) and
 ignores keys and clicks. A freshly started daemon, after X reports the panel
 again, gets it right.
+
+The same thing happens if the daemon is not restarted at all: the dialog
+window stays unmapped at 10x10 while the saver keeps the grab. The desktop
+looks normal, clicks and keys go nowhere, and typing the password anyway still
+logs you in, because the daemon feeds keystrokes to that hidden dialog. If you
+ever see that, the screensaver was not restarted — check for
+`no visible lock box after resume` in the log.
 
 Do **not** enable "Lock Screen with System Sleep"
 (`/lock/sleep-activation`). That path keeps the input grab but loses the
@@ -156,6 +166,7 @@ Do not use `dm-tool lock` as the locker on this LightDM build: it fails with
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
 | `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
 | `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); locks the session before suspend, and after resume re-probes the HDMI connectors and rebuilds the lock (see below) |
+| `system-sleep/x-dialog-visible.py` | Installed next to the sleep hook; tells "password box on screen" from "dialog process exists but its window is unmapped". Used only if `python3` is present |
 
 ## Verify
 
@@ -208,7 +219,9 @@ once, then probes the panel (`HDMI-A-2`) once a second until it reports
 `connected`, for up to 15 s (and up to two more minutes if the lid is still
 closed). Once X also lists `HDMI-2` as connected, it restarts
 `xfce4-screensaver` and locks the session again, then checks that the password
-dialog survives. Each step is logged with the `argon-oneup` tag:
+box is really on screen (not just that the dialog process exists) and that it
+is still there five seconds later. Each step is logged with the `argon-oneup`
+tag:
 
 ```bash
 grep argon-oneup /var/log/messages        # elogind / Alpine

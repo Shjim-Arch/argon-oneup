@@ -24,6 +24,9 @@ OVERLAY_SRC="dts/${OVERLAY_NAME}.dts"
 OVERLAY_DTBO="${OVERLAY_NAME}.dtbo"
 LOGIND_DROPIN_SRC="logind.conf.d/${OVERLAY_NAME}.conf"
 SLEEP_HOOK=argon-oneup-hdmi-redetect
+# Optional helper: checks that the password box is really on screen (needs
+# python3; without it the hook falls back to checking the dialog process).
+SLEEP_PROBE=x-dialog-visible.py
 
 detect_boot_paths
 detect_logind
@@ -166,7 +169,15 @@ if [[ "$LOGIND_KIND" != "none" ]]; then
     banner "Installing sleep hook (locks the session, re-detects the panel on resume)"
     sudo install -D -m 0755 "system-sleep/${SLEEP_HOOK}" \
         "$SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+    sudo install -D -m 0644 "system-sleep/${SLEEP_PROBE}" \
+        "$SLEEP_HOOK_DIR/${SLEEP_PROBE}"
     echo "Installed $SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+    echo "Installed $SLEEP_HOOK_DIR/${SLEEP_PROBE}"
+    if ! command -v python3 > /dev/null 2>&1; then
+        echo "Note: python3 is not installed, so the hook cannot check that the"
+        echo "      password box is actually visible. Install python3 to get that"
+        echo "      check; locking still works without it."
+    fi
 fi
 
 banner "Done"
