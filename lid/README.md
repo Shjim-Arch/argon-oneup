@@ -37,13 +37,15 @@ and blocks the overlay.
 - Arch Linux ARM / Fedora: overlay in `/boot/overlays/`, `dtoverlay=` in
   `/boot/config.txt`
 - Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
-- systemd: drop-in in `/etc/systemd/logind.conf.d/`, resume hook in
+- systemd: drop-in in `/etc/systemd/logind.conf.d/`, sleep hook in
   `/usr/lib/systemd/system-sleep/`
-- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, resume
-  hook in `/etc/elogind/system-sleep/`
+- elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, sleep hook
+  in `/etc/elogind/system-sleep/`
 
-The resume hook uses `systemd-run` when available and otherwise detaches the
-probe loop with `setsid`.
+The sleep hook locks the desktop session before suspend, and on resume probes
+the panel and rebuilds the lock (see [Screen locking](#screen-locking-xfce)).
+It uses `systemd-run` when available and otherwise detaches the probe loop with
+`setsid`.
 
 ### Desktops that grab the lid switch (XFCE, elogind)
 
@@ -71,7 +73,100 @@ not bring it back, which is easy to mistake for a hung machine.
 xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -s false
 ```
 
-`setup` prints both hints when it detects `xfce4-power-manager`.
+`setup` prints these hints when it detects `xfce4-power-manager`.
+
+### Screen locking (XFCE)
+
+Manual locking works: the panel's power menu → **Lock Screen**, or `Ctrl+Alt+L`,
+asks `xfce4-session` to run its `LockCommand`, so point that at the
+screensaver:
+
+```bash
+xfconf-query -c xfce4-session -p /general/LockCommand \
+  -n -t string -s 'xfce4-screensaver-command --lock'
+```
+
+The sleep hook then does the rest, so closing the lid is enough:
+
+1. Before suspending it locks the session (the session manager runs
+   `LockCommand`) and opens the password dialog.
+2. After resuming it waits for the internal panel to come back in X, restarts
+   `xfce4-screensaver`, locks again, and opens the dialog.
+3. It checks that the password box is really on screen, and looks again five
+   seconds later. A running `xfce4-screensaver-dialog` process is not enough:
+   the window can stay unmapped at 10x10. The check walks the window tree
+   (`x-dialog-visible.py`, needs `python3`). While checking it keeps sending
+   `SimulateUserActivity`, because the dialog is only mapped once the saver sees
+   activity — without that the box stayed hidden until the user moved the
+   touchpad, and the desktop flickered as each retry restarted the daemon. A
+   lock whose box is not visible is rebuilt, up to three attempts.
+
+To use the machine: wake with the **power button**, move the touchpad until the
+password box is visible, and unlock. The lock window is not always painted
+until there is input, so the screen can look black or show the desktop for a
+moment; that is normal.
+
+Restarting the screensaver on resume is not cosmetic. Closing the lid
+disconnects the internal panel, and `xfce4-screensaver` builds its windows for
+the monitor layout at lock time. The old windows come back with stale
+geometry: the password dialog is gone, but the saver window still holds the
+keyboard and pointer grab, so the desktop looks unlocked (or black) and
+ignores keys and clicks. A freshly started daemon, after X reports the panel
+again, gets it right.
+
+The same thing happens if the daemon is not restarted at all: the dialog
+window stays unmapped at 10x10 while the saver keeps the grab. The desktop
+looks normal, clicks and keys go nowhere, and typing the password anyway still
+logs you in, because the daemon feeds keystrokes to that hidden dialog. If you
+ever see that, the screensaver was not restarted — check for
+`no visible lock box after resume` in the log.
+
+Do **not** enable "Lock Screen with System Sleep"
+(`/lock/sleep-activation`). That path keeps the input grab but loses the
+dialog with no rebuild afterwards. The sleep hook replaces it.
+
+Keep the idle saver off, and leave locking to the panel, `Ctrl+Alt+L` and the
+sleep hook:
+
+```bash
+for p in /saver/enabled /saver/idle-activation/enabled \
+         /lock/sleep-activation; do
+  xfconf-query -c xfce4-screensaver -p "$p" -n -t bool -s false
+done
+xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true
+xset s off     # clear the 5 min X idle timeout for the current session
+```
+
+These are xfconf settings (not GSettings), so `xfconf-query` needs the session
+bus: `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS`.
+
+If the session ever ends up locked and unresponsive, get input back with:
+
+```bash
+DISPLAY=:0 xfce4-screensaver-command --deactivate   # or:
+pkill -f '[x]fce4-screensaver'
+```
+
+The desktop returns unlocked; lock again before walking away. The next
+suspend rebuilds a clean lock. A long-running session can also leave the
+daemon unable to start its dialog at all; restarting the graphical session
+(`rc-service lightdm restart`) restores it.
+
+If the daemon is not running, lock requests silently do nothing (the panel
+entry looks broken). It is started at login by the Xfce autostart; to start it
+in the current session open the screensaver once or run `xfce4-screensaver`
+inside the session.
+
+Two implementation details matter if you script locking yourself:
+
+- The hook runs as root, and root cannot open a connection to this session
+  bus (dbus rejects it during authentication). It runs `dbus-send` as the
+  session user with `su` instead.
+- `dbus-send` needs `--print-reply` here. Without it the message is sent on a
+  connection that closes immediately and the daemon never receives it.
+
+Do not use `dm-tool lock` as the locker on this LightDM build: it fails with
+`Failed to lock seat`.
 
 ## Alpine Linux: rebuilding `linux-rpi` for suspend
 
@@ -178,7 +273,8 @@ needed.
 |------|---------|
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
 | `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
-| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); re-probes the HDMI connectors after resume (see below) |
+| `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); locks the session before suspend, and after resume re-probes the HDMI connectors and rebuilds the lock (see below) |
+| `system-sleep/x-dialog-visible.py` | Installed next to the sleep hook; tells "password box on screen" from "dialog process exists but its window is unmapped". Used only if `python3` is present |
 | `kernel/suspend.config` | Fragment to append to Alpine's `main/linux-rpi/common-changes.config` when rebuilding the kernel with suspend support (see above) |
 
 ## Verify
@@ -226,18 +322,41 @@ opened while the system is asleep, the reconnect happens during sleep and is
 missed. After resume the system is running (it answers ssh), but the connector
 still reads `disconnected` and the compositor shows nothing.
 
-The `argon-oneup-hdmi-redetect` resume hook fixes this. After every resume it
-starts a transient unit. The unit probes every HDMI port once, then probes the
-panel (`HDMI-A-2`) once a second until it reports `connected`, for up to 15 s. To do it by hand:
+The `argon-oneup-hdmi-redetect` hook fixes this. On resume it starts a
+detached probe loop (a transient unit under systemd), probes every HDMI port
+once, then probes the panel (`HDMI-A-2`) once a second until it reports
+`connected`, for up to 15 s (and up to two more minutes if the lid is still
+closed). Once X also lists `HDMI-2` as connected, it restarts
+`xfce4-screensaver` and locks the session again, then checks that the password
+box is really on screen (not just that the dialog process exists) and that it
+is still there five seconds later. While checking it keeps sending
+`SimulateUserActivity`: the saver only maps the dialog after it sees activity,
+and the session manager never produces any. Each step is logged with the
+`argon-oneup` tag:
+
+```bash
+grep argon-oneup /var/log/messages        # elogind / Alpine
+journalctl -t argon-oneup                 # systemd
+```
+
+Typical successful cycle:
+
+```
+session c4: locked before suspend
+card1-HDMI-A-2: re-detected after resume
+session c4: locked after resume (attempt 1)
+```
+
+To do the re-detect by hand:
 
 ```bash
 cat /sys/class/drm/card1-HDMI-A-2/status                  # "disconnected" = this bug
 echo detect | sudo tee /sys/class/drm/card1-HDMI-A-2/status
-journalctl -b -u argon-oneup-hdmi-redetect                # what the hook did
+sudo /etc/elogind/system-sleep/argon-oneup-hdmi-redetect run
 ```
 
 ## License
 
-Everything in this directory (overlay, logind drop-in, resume hook and
+Everything in this directory (overlay, logind drop-in, sleep hook and
 scripts) is licensed under the GNU General Public License, version 2 only
 (`GPL-2.0-only`), the same license as the Linux kernel. See [LICENSE](LICENSE).

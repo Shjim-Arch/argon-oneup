@@ -4,7 +4,7 @@
 #
 # Usage:
 #   sudo ./setup          Compile and install the lid-switch overlay, the
-#                         logind drop-in and the resume hook.
+#                         logind drop-in and the sleep hook.
 #                         Reboot afterwards.
 #   sudo ./setup clean    Remove build artefacts.
 #
@@ -24,6 +24,9 @@ OVERLAY_SRC="dts/${OVERLAY_NAME}.dts"
 OVERLAY_DTBO="${OVERLAY_NAME}.dtbo"
 LOGIND_DROPIN_SRC="logind.conf.d/${OVERLAY_NAME}.conf"
 SLEEP_HOOK=argon-oneup-hdmi-redetect
+# Optional helper: checks that the password box is really on screen (needs
+# python3; without it the hook falls back to checking the dialog process).
+SLEEP_PROBE=x-dialog-visible.py
 
 detect_boot_paths
 detect_logind
@@ -101,6 +104,32 @@ if command -v xfce4-power-manager >/dev/null 2>&1; then
     echo "         after DPMS off, so a blanked screen looks like a dead"
     echo "         machine until the output is re-enabled by hand."
 fi
+if command -v xfce4-screensaver >/dev/null 2>&1; then
+    echo "Warning: xfce4-screensaver is installed. The sleep hook locks the"
+    echo "         session around suspend, so closing the lid is enough. Do not"
+    echo "         enable \"Lock Screen with System Sleep\" on this device: after"
+    echo "         resume it keeps the input grab but loses the password dialog,"
+    echo "         leaving a black or normal-looking desktop that ignores keys"
+    echo "         and clicks. Turn off the idle saver and sleep activation:"
+    echo
+    echo "           for p in /saver/enabled /saver/idle-activation/enabled \\"
+    echo "                    /lock/sleep-activation; do"
+    echo "             xfconf-query -c xfce4-screensaver -p \"\$p\" \\"
+    echo "               -n -t bool -s false"
+    echo "           done"
+    echo "           xfconf-query -c xfce4-screensaver -p /lock/enabled \\"
+    echo "             -n -t bool -s true"
+    echo
+    echo "         Then close the lid without locking first. Wake with the power"
+    echo "         button and move the touchpad to show the password box."
+    echo
+    echo "         Recovery if input dies: xfce4-screensaver-command --deactivate"
+    echo
+    echo "         Keep Ctrl+Alt+L working:"
+    echo
+    echo "           xfconf-query -c xfce4-session -p /general/LockCommand \\"
+    echo "             -n -t string -s 'xfce4-screensaver-command --lock'"
+fi
 
 if ! command -v dtc >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
@@ -137,12 +166,21 @@ banner "Installing lid-close policy"
 install_logind_policy
 
 if [[ "$LOGIND_KIND" != "none" ]]; then
-    banner "Installing resume hook (re-detects the panel after resume)"
+    banner "Installing sleep hook (locks the session, re-detects the panel on resume)"
     sudo install -D -m 0755 "system-sleep/${SLEEP_HOOK}" \
         "$SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+    sudo install -D -m 0644 "system-sleep/${SLEEP_PROBE}" \
+        "$SLEEP_HOOK_DIR/${SLEEP_PROBE}"
     echo "Installed $SLEEP_HOOK_DIR/${SLEEP_HOOK}"
+    echo "Installed $SLEEP_HOOK_DIR/${SLEEP_PROBE}"
+    if ! command -v python3 > /dev/null 2>&1; then
+        echo "Note: python3 is not installed, so the hook cannot check that the"
+        echo "      password box is actually visible. Install python3 to get that"
+        echo "      check; locking still works without it."
+    fi
 fi
 
 banner "Done"
 echo "Reboot to activate the lid switch."
-echo "Afterwards, closing the lid suspends; press the power button to wake."
+echo "Afterwards, closing the lid suspends and locks the session; press the"
+echo "power button to wake, move the touchpad to show the password box, and unlock."
