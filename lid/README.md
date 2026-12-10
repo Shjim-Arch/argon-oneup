@@ -89,8 +89,11 @@ The sleep hook then does the rest, so closing the lid is enough:
 3. It checks that the password box is really on screen, and looks again five
    seconds later. A running `xfce4-screensaver-dialog` process is not enough:
    the window can stay unmapped at 10x10. The check walks the window tree
-   (`x-dialog-visible.py`, needs `python3`). A lock whose box is not visible is
-   rebuilt, up to three attempts.
+   (`x-dialog-visible.py`, needs `python3`). While checking it keeps sending
+   `SimulateUserActivity`, because the dialog is only mapped once the saver sees
+   activity — without that the box stayed hidden until the user moved the
+   touchpad, and the desktop flickered as each retry restarted the daemon. A
+   lock whose box is not visible is rebuilt, up to three attempts.
 
 To use the machine: wake with the **power button**, move the touchpad until the
 password box is visible, and unlock. The lock window is not always painted
@@ -220,8 +223,10 @@ once, then probes the panel (`HDMI-A-2`) once a second until it reports
 closed). Once X also lists `HDMI-2` as connected, it restarts
 `xfce4-screensaver` and locks the session again, then checks that the password
 box is really on screen (not just that the dialog process exists) and that it
-is still there five seconds later. Each step is logged with the `argon-oneup`
-tag:
+is still there five seconds later. While checking it keeps sending
+`SimulateUserActivity`: the saver only maps the dialog after it sees activity,
+and the account manager never produces any. Each step is logged with the
+`argon-oneup` tag:
 
 ```bash
 grep argon-oneup /var/log/messages        # elogind / Alpine
