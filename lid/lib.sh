@@ -34,6 +34,8 @@ detect_boot_paths() {
 }
 
 # Pick the logind implementation and its configuration locations.
+# /run/systemd/system is the same systemd-vs-elogind check the installed sleep
+# hook uses at runtime (it cannot source this file).
 detect_logind() {
     if [[ -d /run/systemd/system ]]; then
         LOGIND_KIND=systemd

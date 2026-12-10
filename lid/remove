@@ -14,6 +14,7 @@ source "$SCRIPT_DIR/lib.sh"
 OVERLAY_NAME=argon-oneup-lid
 SLEEP_HOOK=argon-oneup-hdmi-redetect
 SLEEP_PROBE=x-dialog-visible.py
+SYSTEMD_LOCK_UNIT=argon-oneup-lid-lock
 
 detect_boot_paths
 detect_logind
@@ -25,6 +26,12 @@ fi
 
 case "$LOGIND_KIND" in
     systemd)
+        sudo systemctl disable "${SYSTEMD_LOCK_UNIT}.service" \
+            > /dev/null 2>&1 || true
+        sudo rm -vf "/etc/systemd/system/${SYSTEMD_LOCK_UNIT}.service"
+        sudo systemctl reset-failed "${SYSTEMD_LOCK_UNIT}.service" \
+            > /dev/null 2>&1 || true
+        sudo systemctl daemon-reload > /dev/null 2>&1 || true
         sudo rm -vf "$LOGIND_CONF_DIR/${OVERLAY_NAME}.conf"
         ;;
     elogind)

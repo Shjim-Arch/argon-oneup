@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Lock the XFCE session before systemd's sleep hooks run.
+#
+# systemd freezes user.slice before it runs the "pre" hooks in
+# /usr/lib/systemd/system-sleep/, so those hooks cannot reach the session bus.
+# This unit is ordered before sleep.target, hence before systemd-suspend.service
+# starts and freezes user.slice, and runs the same hook with "lock".
+#
+# Installed and enabled by ./setup on systemd systems only; Alpine/elogind
+# keeps the "pre" hook path and never installs this unit.
+
+[Unit]
+Description=Argon ONE UP: lock the desktop session before sleep
+Documentation=man:systemd-suspend.service(8)
+Before=sleep.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/systemd/system-sleep/argon-oneup-hdmi-redetect lock
+# Backstop only: the hook bounds its own waits.  A session that cannot be
+# locked must not hold up suspend forever.
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sleep.target

@@ -27,6 +27,11 @@ SLEEP_HOOK=argon-oneup-hdmi-redetect
 # Optional helper: checks that the password box is really on screen (needs
 # python3; without it the hook falls back to checking the dialog process).
 SLEEP_PROBE=x-dialog-visible.py
+# systemd only: lock before systemd-sleep freezes user.slice.  Alpine/elogind
+# uses the "pre" hook path instead and never installs this unit.
+SYSTEMD_LOCK_UNIT=argon-oneup-lid-lock
+SYSTEMD_LOCK_SRC="systemd/${SYSTEMD_LOCK_UNIT}.service"
+SYSTEMD_UNIT_DIR=/etc/systemd/system
 
 detect_boot_paths
 detect_logind
@@ -173,6 +178,24 @@ if [[ "$LOGIND_KIND" != "none" ]]; then
         "$SLEEP_HOOK_DIR/${SLEEP_PROBE}"
     echo "Installed $SLEEP_HOOK_DIR/${SLEEP_HOOK}"
     echo "Installed $SLEEP_HOOK_DIR/${SLEEP_PROBE}"
+    if [[ "$LOGIND_KIND" == systemd ]]; then
+        banner "Installing pre-sleep lock unit"
+        echo "systemd freezes user.slice before the ${SLEEP_HOOK} \"pre\" hook"
+        echo "runs, so the lock is taken by a unit ordered before sleep.target."
+        sudo install -D -m 0644 "$SYSTEMD_LOCK_SRC" \
+            "$SYSTEMD_UNIT_DIR/${SYSTEMD_LOCK_UNIT}.service"
+        sudo systemctl daemon-reload || \
+            echo "Warning: systemctl daemon-reload failed; reboot before relying on the unit." >&2
+        if ! sudo systemctl enable "${SYSTEMD_LOCK_UNIT}.service" > /dev/null; then
+            echo "ERROR: could not enable ${SYSTEMD_LOCK_UNIT}.service." >&2
+            echo "       Without it the session is not locked before suspend on" >&2
+            echo "       systemd, because user.slice is already frozen when the" >&2
+            echo "       sleep hook runs. Fix the enable failure before relying" >&2
+            echo "       on lid-close locking." >&2
+            exit 1
+        fi
+        echo "Installed and enabled $SYSTEMD_UNIT_DIR/${SYSTEMD_LOCK_UNIT}.service"
+    fi
     if ! command -v python3 > /dev/null 2>&1; then
         echo "Note: python3 is not installed, so the hook cannot check that the"
         echo "      password box is actually visible. Install python3 to get that"

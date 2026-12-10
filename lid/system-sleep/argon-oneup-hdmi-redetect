@@ -4,6 +4,24 @@
 # (installed to /usr/lib/systemd/system-sleep/ on systemd systems, or
 # /etc/elogind/system-sleep/ on elogind systems).
 #
+# systemd vs elogind
+# ------------------
+# This hook must work both with elogind (Alpine, OpenRC) and with systemd.
+# The two are not equivalent:
+#
+# - elogind runs the "pre" hook while the session is still live, so the lock
+#   is taken right here.
+# - systemd freezes user.slice *before* systemd-suspend.service runs the hooks
+#   in /usr/lib/systemd/system-sleep/, so the session bus cannot answer a
+#   "pre" hook (every D-Bus call would time out and suspend would be delayed).
+#   On systemd, setup(8) installs argon-oneup-lid-lock.service, which is
+#   ordered before sleep.target and therefore before the freeze; it runs this
+#   script's "lock" command.  The "pre" hook then only logs.
+#
+# The check is /run/systemd/system, the same one lid/lib.sh uses to pick the
+# logind implementation.  The non-systemd (elogind) path below is the tested
+# Alpine path and is left unchanged.
+#
 # Locking
 # -------
 # On suspend the XFCE session is locked before the panel powers down.  The
@@ -15,7 +33,8 @@
 #
 # The hook runs as root, and root cannot talk to the desktop's session bus
 # here (dbus rejects the connection during authentication), so the D-Bus
-# calls are made as the session's own user with su(1).
+# calls are made as the session's own user — with su(1) on elogind, and with
+# setpriv(1) on systemd (see run_as_user).
 #
 # When the lid closes, the internal panel disconnects and drops HDMI
 # hot-plug detect (HPD).  If the lid is opened while the system is
@@ -46,6 +65,11 @@ TRIES=15            # one probe per second
 # screen instead of merely running (see append_dialog_loop).
 VISPROBE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/x-dialog-visible.py
 [ -f "$VISPROBE" ] || VISPROBE=
+
+# init-system gate: /run/systemd/system only exists when systemd is PID 1,
+# which is exactly how lid/lib.sh decides between systemd and elogind.
+is_systemd() { [ -d /run/systemd/system ]; }
+if is_systemd; then IS_SYSTEMD=1; else IS_SYSTEMD=0; fi
 
 log() { logger -t argon-oneup "$*" 2>/dev/null || true; }
 
@@ -116,6 +140,24 @@ session_script() {
         echo "export XAUTHORITY='$(echo "$_env" | sed -n 's/^XAUTHORITY=//p' | head -n 1)'"
         echo "export XDG_RUNTIME_DIR='$(echo "$_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -n 1)'"
     } > "$2"
+}
+
+# Run a prepared helper as the session user.
+#
+# On elogind/OpenRC this is the tested su(1) path.  On systemd, su(1) may open
+# a PAM session (Debian and derivatives do), which moves the process into
+# user.slice and can let systemd consider the pre-lock unit finished before
+# the lock script is done.  setpriv(1) drops privileges without PAM, so the
+# process stays in the unit's cgroup and systemd keeps sleep.target waiting.
+run_as_user() {   # run_as_user USER SCRIPT
+    if [ "$IS_SYSTEMD" = 1 ] && command -v setpriv >/dev/null 2>&1; then
+        _uid=$(id -u "$1" 2>/dev/null) || return 1
+        _gid=$(id -g "$1" 2>/dev/null) || return 1
+        setpriv --reuid="$_uid" --regid="$_gid" --init-groups -- \
+            /bin/sh "$2"
+    else
+        su -s /bin/sh "$1" -c "exec /bin/sh '$2'"
+    fi
 }
 
 # Append the "make the password dialog appear, and make sure it is really on
@@ -224,8 +266,11 @@ EOF
     else
         append_dialog_loop "$_script"
     fi
-    chmod 0755 "$_script"
-    su -s /bin/sh "$1" -c "exec /bin/sh '$_script'"
+    # The helper is in /run for the session user only: it contains the
+    # session's environment (including the bus address and X cookie path).
+    chown "$1" "$_script" 2>/dev/null || { rm -f "$_script"; return 2; }
+    chmod 0700 "$_script"
+    run_as_user "$1" "$_script"
     _rc=$?
     rm -f "$_script"
     return "$_rc"
@@ -312,10 +357,22 @@ lock_session() {
 
 case "$1" in
     pre)
+        if is_systemd; then
+            # systemd has frozen user.slice before running this hook, so the
+            # session bus cannot answer here.  argon-oneup-lid-lock.service
+            # ran "lock" before sleep.target, i.e. before the freeze.
+            log "systemd: user.slice frozen; pre-lock unit handled the lock"
+        else
+            lock_session || log "no active XFCE session to lock"
+        fi
+        ;;
+    lock)
+        # Only used by argon-oneup-lid-lock.service (systemd), which runs
+        # before sleep.target.  The elogind path uses "pre" instead.
         lock_session || log "no active XFCE session to lock"
         ;;
     post)
-        if command -v systemd-run >/dev/null 2>&1; then
+        if is_systemd && command -v systemd-run >/dev/null 2>&1; then
             # Pass "run" so the transient unit executes the probe loop.
             systemd-run --no-block --quiet --collect \
                 --unit=argon-oneup-hdmi-redetect -p Type=oneshot \

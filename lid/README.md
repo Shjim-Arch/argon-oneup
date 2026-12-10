@@ -38,14 +38,20 @@ and blocks the overlay.
   `/boot/config.txt`
 - Alpine: overlay in `/boot/overlays/`, `dtoverlay=` in `/boot/usercfg.txt`
 - systemd: drop-in in `/etc/systemd/logind.conf.d/`, sleep hook in
-  `/usr/lib/systemd/system-sleep/`
+  `/usr/lib/systemd/system-sleep/`, and the pre-sleep lock unit
+  `argon-oneup-lid-lock.service` in `/etc/systemd/system/`
 - elogind (Alpine): settings appended to `/etc/elogind/logind.conf`, sleep hook
-  in `/etc/elogind/system-sleep/`
+  in `/etc/elogind/system-sleep/` (no systemd unit is installed)
 
 The sleep hook locks the desktop session before suspend, and on resume probes
 the panel and rebuilds the lock (see [Screen locking](#screen-locking-xfce)).
-It uses `systemd-run` when available and otherwise detaches the probe loop with
-`setsid`.
+How the pre-suspend lock is taken depends on the init system, because systemd
+freezes `user.slice` before it runs the sleep hooks while elogind/OpenRC does
+not. `setup` checks `/run/systemd/system` and, on systemd only, installs and
+enables the pre-sleep lock unit; the Alpine/elogind path is unchanged.
+
+If you are updating from an older checkout on systemd, re-run `sudo ./setup`
+so the unit is installed. Without it the session is not locked before suspend.
 
 ### Desktops that grab the lid switch (XFCE, elogind)
 
@@ -100,6 +106,31 @@ The sleep hook then does the rest, so closing the lid is enough:
    activity — without that the box stayed hidden until the user moved the
    touchpad, and the desktop flickered as each retry restarted the daemon. A
    lock whose box is not visible is rebuilt, up to three attempts.
+
+#### systemd and elogind use different pre-suspend paths
+
+`setup` and the hook both check `/run/systemd/system`:
+
+- **elogind (Alpine, OpenRC):** the `pre` sleep hook locks the session. This
+  is the path that was tested on the device and it is unchanged.
+- **systemd:** `systemd-sleep` freezes `user.slice` *before* it runs the hooks
+  in `system-sleep/`, so the hook cannot reach the session bus there — every
+  D-Bus call waits for its timeout, the lock never happens, and suspend is
+  delayed. `setup` therefore installs and enables
+  `argon-oneup-lid-lock.service`, a oneshot unit ordered
+  `Before=sleep.target` (and so before the freeze). It runs the same hook with
+  the `lock` command. On systemd the `pre` hook only logs that the unit has
+  already handled it.
+
+To check the systemd unit:
+
+```bash
+systemctl status argon-oneup-lid-lock.service
+systemctl show -p Before argon-oneup-lid-lock.service    # contains sleep.target
+journalctl -b -t argon-oneup | grep 'locked before suspend'
+```
+
+`./remove` disables and deletes the unit. On elogind it is never installed.
 
 To use the machine: wake with the **power button** and unlock. The hook keeps
 poking the saver while it looks for the password box, so the box normally
@@ -275,6 +306,7 @@ needed.
 | `dts/argon-oneup-lid.dts` | Overlay: GPIO27 → `gpio-keys` `EV_SW`/`SW_LID`, pull-up, active-low |
 | `logind.conf.d/argon-oneup-lid.conf` | Installed to `/etc/systemd/logind.conf.d/` (systemd) or appended to `/etc/elogind/logind.conf` (elogind); sets `HandleLidSwitch*=suspend` and `HoldoffTimeoutSec=5s` |
 | `system-sleep/argon-oneup-hdmi-redetect` | Installed to `/usr/lib/systemd/system-sleep/` (systemd) or `/etc/elogind/system-sleep/` (elogind); locks the session before suspend, and after resume re-probes the HDMI connectors and rebuilds the lock (see below) |
+| `systemd/argon-oneup-lid-lock.service` | systemd only: oneshot unit ordered `Before=sleep.target`, installed to `/etc/systemd/system/` and enabled on `sleep.target`; runs the hook with `lock` before systemd freezes `user.slice`. Not installed on elogind |
 | `system-sleep/x-dialog-visible.py` | Installed next to the sleep hook; tells "password box on screen" from "dialog process exists but its window is unmapped". Used only if `python3` is present |
 | `kernel/suspend.config` | Fragment to append to Alpine's `main/linux-rpi/common-changes.config` when rebuilding the kernel with suspend support (see above) |
 
